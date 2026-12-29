@@ -102,13 +102,20 @@ struct TooltipRow<Value: View>: View {
     }
 }
 
+/// Names a line of a chart.
 struct LineKey: View {
     var color: Color
     var title: String
+    var isDashed = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Capsule().fill(color).frame(width: 16, height: 3)
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 1.5))
+                path.addLine(to: CGPoint(x: 18, y: 1.5))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: isDashed ? 1.5 : 3, lineCap: isDashed ? .butt : .round, dash: isDashed ? [5, 3] : []))
+            .frame(width: 18, height: 3)
             Text(title).foregroundStyle(.secondary)
         }
     }

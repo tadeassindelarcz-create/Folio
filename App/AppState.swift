@@ -161,7 +161,7 @@ final class AppState {
     func chooseFiles() {
         let panel = NSOpenPanel()
         panel.title = "Import Statements"
-        panel.message = "Choose one or more statements: CSV, Excel or PDF."
+        panel.message = "Choose one or more statements: CSV, Excel or PDF, also inside a zip file."
         panel.prompt = "Import"
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = Self.statementTypes
@@ -169,7 +169,7 @@ final class AppState {
     }
 
     static let statementTypes: [UTType] =
-        [.commaSeparatedText, .tabSeparatedText, .plainText, .pdf] + [UTType(filenameExtension: "xlsx"), UTType(filenameExtension: "csv")].compactMap { $0 }
+        [.commaSeparatedText, .tabSeparatedText, .plainText, .pdf, .zip] + [UTType(filenameExtension: "xlsx"), UTType(filenameExtension: "csv")].compactMap { $0 }
 
     func importFiles(_ urls: [URL]) {
         let files = urls.filter { $0.isFileURL && !$0.hasDirectoryPath }

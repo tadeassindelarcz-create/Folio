@@ -24,6 +24,21 @@ func parsePDF(_ text: String) throws -> ParsedStatement {
     return try StatementImporter.parse(StatementDocument(fileName: "statement.pdf", format: .pdf, sheets: [], lines: lines))
 }
 
+/// An archive without compression.
+func archive(_ files: [(name: String, text: String)]) -> Data {
+    func number(_ value: Int, _ size: Int) -> [UInt8] { (0..<size).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) } }
+    var bytes: [UInt8] = []
+    var directory: [UInt8] = []
+    for file in files {
+        let (name, content) = (Array(file.name.utf8), Array(file.text.utf8))
+        let sizes = number(Int(ZipArchive.crc32(content)), 4) + number(content.count, 4) + number(content.count, 4) + number(name.count, 2) + number(0, 2)
+        directory += number(0x0201_4B50, 4) + number(20, 2) + number(20, 2) + number(0, 8) + sizes + number(0, 2) + number(0, 8) + number(bytes.count, 4) + name
+        bytes += number(0x0403_4B50, 4) + number(20, 2) + number(0, 8) + sizes + name + content
+    }
+    let end = number(0x0605_4B50, 4) + number(0, 4) + number(files.count, 2) + number(files.count, 2) + number(directory.count, 4) + number(bytes.count, 4) + number(0, 2)
+    return Data(bytes + directory + end)
+}
+
 func fixture(_ name: String) throws -> Data {
     let url = try #require(Bundle.module.url(forResource: "Fixtures/" + name, withExtension: nil))
     return try Data(contentsOf: url)

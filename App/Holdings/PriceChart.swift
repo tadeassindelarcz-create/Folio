@@ -30,7 +30,7 @@ struct PriceChart: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 16) {
                     LineKey(color: .chartLine, title: "Price")
-                    if averagePrice != nil { Text("- -  Your average price").foregroundStyle(.secondary) }
+                    if averagePrice != nil { LineKey(color: .secondary, title: "Your average price", isDashed: true) }
                     if trades.contains(where: \.isBuy) { Label("Bought", systemImage: "arrowtriangle.up.fill").foregroundStyle(.secondary) }
                     if trades.contains(where: { !$0.isBuy }) { Label("Sold", systemImage: "arrowtriangle.down.fill").foregroundStyle(.secondary) }
                 }

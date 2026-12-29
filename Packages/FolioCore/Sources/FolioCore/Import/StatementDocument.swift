@@ -29,6 +29,22 @@ public struct StatementDocument: Sendable {
     }
 
     public static func read(fileName: String, data: Data) throws -> StatementDocument {
+        // Some exchanges pack their CSV into an archive.
+        if ZipArchive.looksLikeZip(data), let packed = packedStatement(in: data) { return try readFile(packed.name, packed.data) }
+        return try readFile(fileName, data)
+    }
+
+    /// The largest statement in an archive, or nil when it is a workbook or something else.
+    private static func packedStatement(in data: Data) -> (name: String, data: Data)? {
+        guard let archive = try? ZipArchive(data) else { return nil }
+        let files = archive.names.filter { name in
+            !name.hasPrefix("__MACOSX") && [".csv", ".xlsx", ".pdf"].contains { name.lowercased().hasSuffix($0) }
+        }
+        return files.compactMap { name in (try? archive.contents(of: name)).flatMap { $0 }.map { (name: name, data: $0) } }
+            .max { $0.data.count < $1.data.count }
+    }
+
+    private static func readFile(_ fileName: String, _ data: Data) throws -> StatementDocument {
         guard !data.isEmpty else { throw ImportError.empty }
         let head = [UInt8](data.prefix(8))
 

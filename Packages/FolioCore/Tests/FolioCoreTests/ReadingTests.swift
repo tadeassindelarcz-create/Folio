@@ -120,6 +120,15 @@ import Testing
         #expect(rows.contains { $0.contains("9002") && $0.contains("2025-01-03 10:30:05") && $0.contains("-120.6") })
     }
 
+    @Test func opensStatementsInArchives() throws {
+        let text = "Date,Symbol,Quantity\n2025-01-03,AAPL,2\n"
+        let data = archive([("__MACOSX/._ledgers.csv", String(repeating: "x", count: 200)), ("notes.csv", "a,b\n"), ("out/ledgers.csv", text)])
+        let document = try StatementDocument.read(fileName: "export.zip", data: data)
+        #expect(document.fileName == "out/ledgers.csv")
+        #expect(document.sheets == [Sheet(name: "", rows: [["Date", "Symbol", "Quantity"], ["2025-01-03", "AAPL", "2"]])])
+        #expect(throws: ImportError.unreadable) { try StatementDocument.read(fileName: "photos.zip", data: archive([("a.jpg", "x")])) }
+    }
+
     @Test func reportsFilesItCannotRead() {
         #expect(throws: ImportError.empty) { try StatementDocument.read(fileName: "a.csv", data: Data()) }
         #expect(throws: ImportError.unreadable) { try StatementDocument.read(fileName: "a.xlsx", data: Data([0x50, 0x4B, 3, 4, 9, 9])) }

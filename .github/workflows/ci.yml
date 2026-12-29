@@ -42,6 +42,14 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: screenshots
+          name: Screenshots
           path: Screenshots
           if-no-files-found: ignore
+
+      - name: Build the download
+        run: scripts/make-dmg.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Folio
+          path: build/Folio.dmg

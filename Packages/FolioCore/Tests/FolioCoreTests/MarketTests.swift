@@ -164,7 +164,8 @@ func yahooMessage(
 
 @Suite struct CentralBankTests {
     @Test func readsTheHistory() throws {
-        let rates = try CentralBankRates.history(fromCSV: "Date,USD,CZK,HRK,\n2025-01-03,1.0299,25.17,N/A,\n2025-01-02,1.0321,25.21,N/A,\n")
+        let text = "Date,USD,CZK,HRK,\n2025-01-03,1.0299,25.17,N/A,\n2025-01-02,1.0321,25.21,N/A,\n"
+        let rates = try CentralBankRates.history(fromArchive: archive([("eurofxref-hist.csv", text)]))
         #expect(rates.keys.sorted() == ["CZK", "USD"])
         #expect(rates["USD"]?.value(onOrBefore: Day(year: 2025, month: 1, day: 2)) == 1.0321)
         #expect(rates["USD"]?.last?.value == 1.0299)

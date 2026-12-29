@@ -68,6 +68,44 @@ final class FolioUITests: XCTestCase {
         capture("columns")
     }
 
+    func testAddingABankBalance() {
+        launch()
+        XCTAssert(app.staticTexts["Welcome to Folio"].waitForExistence(timeout: 30))
+        button(containing: "Add a bank balance").click()
+        type("2500", into: "amount")
+        type("Everyday", into: "account-name")
+        capture("balance")
+        app.buttons["save"].firstMatch.click()
+        let total = app.staticTexts["headline-value"]
+        XCTAssert(total.waitForExistence(timeout: 10))
+        XCTAssertEqual(text(of: total), "€2,500.00")
+    }
+
+    func testOpeningEveryEditor() {
+        launch("--sample")
+        XCTAssert(app.buttons["close-sample"].waitForExistence(timeout: 30))
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssert(app.textFields["investment-search"].waitForExistence(timeout: 10))
+        capture("editor-investment")
+        app.typeKey(.escape, modifierFlags: [])
+
+        app.menuBars.menuBarItems["File"].click()
+        app.menuBars.menuItems["Add Account…"].click()
+        XCTAssert(app.textFields["account-name"].firstMatch.waitForExistence(timeout: 10))
+        capture("editor-account")
+        app.typeKey(.escape, modifierFlags: [])
+
+        app.typeKey("2", modifierFlags: .command)
+        let row = app.staticTexts["Bitcoin"].firstMatch
+        XCTAssert(row.waitForExistence(timeout: 10))
+        row.doubleClick()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssert(edit.waitForExistence(timeout: 10))
+        edit.click()
+        XCTAssert(app.buttons["Change"].firstMatch.waitForExistence(timeout: 10))
+        capture("editor-instrument")
+    }
+
     func testLookingAroundTheSample() {
         launch("--sample")
         lookAround("light")
