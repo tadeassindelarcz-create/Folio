@@ -8,9 +8,21 @@ final class FolioUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ arguments: String...) {
+    override func tearDown() {
+        // Says in the log what was on the screen instead.
+        if testRun?.hasSucceeded == false { print(app.debugDescription) }
+    }
+
+    private enum Contents: String { case empty, sample }
+
+    /// - Parameter file: opened the way the Finder does it, which macOS also does for a path among the arguments.
+    private func launch(_ contents: Contents = .empty, importing statement: URL? = nil, opening file: URL? = nil, dark: Bool = false) {
         app = XCUIApplication()
-        app.launchArguments = ["--testing"] + arguments + ["-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["FOLIO_TEST"] = contents.rawValue
+        app.launchEnvironment["FOLIO_IMPORT"] = statement?.path
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        if dark { app.launchArguments += ["-AppleInterfaceStyle", "Dark"] }
+        if let file { app.launchArguments.append(file.path) }
         app.launch()
         app.activate()
     }
@@ -64,9 +76,9 @@ final class FolioUITests: XCTestCase {
         XCTAssertEqual(text(of: total), "€20,000.00")
     }
 
+    /// Starts with a statement that is opened from the Finder.
     func testImportingAStatement() throws {
-        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "revolut-stocks", withExtension: "csv"))
-        launch("--import", file.path)
+        launch(opening: try XCTUnwrap(Bundle(for: Self.self).url(forResource: "revolut-stocks", withExtension: "csv")))
         let summary = app.staticTexts["import-summary"]
         XCTAssert(summary.waitForExistence(timeout: 30))
         XCTAssertEqual(text(of: summary), "5 new transactions")
@@ -78,8 +90,7 @@ final class FolioUITests: XCTestCase {
     }
 
     func testMatchingColumnsOfAnUnknownFile() throws {
-        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "other-broker", withExtension: "csv"))
-        launch("--import", file.path)
+        launch(importing: try XCTUnwrap(Bundle(for: Self.self).url(forResource: "other-broker", withExtension: "csv")))
         XCTAssert(app.staticTexts["What is in each column?"].waitForExistence(timeout: 30))
         capture("columns")
     }
@@ -115,7 +126,7 @@ final class FolioUITests: XCTestCase {
 
     /// What is added while the sample is open must not end up in the sample.
     func testAddingClosesTheSample() {
-        launch("--sample")
+        launch(.sample)
         XCTAssert(app.buttons["close-sample"].waitForExistence(timeout: 30))
         app.typeKey("n", modifierFlags: .command)
         XCTAssert(app.textFields["investment-search"].waitForExistence(timeout: 10))
@@ -123,7 +134,7 @@ final class FolioUITests: XCTestCase {
     }
 
     func testEditingAnInvestment() {
-        launch("--sample")
+        launch(.sample)
         XCTAssert(app.buttons["close-sample"].waitForExistence(timeout: 30))
         app.typeKey("2", modifierFlags: .command)
         let row = app.staticTexts["Bitcoin"].firstMatch
@@ -137,16 +148,18 @@ final class FolioUITests: XCTestCase {
     }
 
     func testLookingAroundTheSample() {
-        launch("--sample")
+        launch(.sample)
         lookAround("light")
     }
 
     func testLookingAroundInTheDark() {
-        launch("--sample", "-AppleInterfaceStyle", "Dark")
+        launch(.sample, dark: true)
         lookAround("dark")
     }
 
     private func lookAround(_ style: String) {
+        // One page that goes wrong should not hide the others.
+        continueAfterFailure = true
         XCTAssert(app.buttons["close-sample"].waitForExistence(timeout: 30))
         XCTAssert(app.staticTexts["headline-value"].exists)
         // The history is worked out in the background.
@@ -159,7 +172,7 @@ final class FolioUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         capture("holdings-\(style)")
         row.doubleClick()
-        XCTAssert(app.staticTexts["Average price"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssert(element(containing: "Average price").waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         capture("holding-\(style)")
 
@@ -179,6 +192,10 @@ final class FolioUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    private func element(containing text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
+    }
 
     private func button(containing text: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", text, text)).firstMatch

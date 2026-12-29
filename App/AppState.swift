@@ -47,6 +47,8 @@ struct Notice: Identifiable {
 /// Where the user is in the app, and the actions that every screen shares.
 @MainActor @Observable
 final class AppState {
+    static let current = launch()
+
     let workspace: Workspace
     @ObservationIgnored let defaults: UserDefaults
 
@@ -64,7 +66,11 @@ final class AppState {
     }
 
     @ObservationIgnored weak var undoManager: UndoManager?
+    /// Shows the main window. Only SwiftUI knows how, so it is filled in from there.
+    @ObservationIgnored var openWindow: () -> Void = {}
     @ObservationIgnored private var waitingFiles: [URL] = []
+    /// The file on the screen.
+    @ObservationIgnored private var openFile: URL?
 
     init(workspace: Workspace, defaults: UserDefaults = .standard) {
         self.workspace = workspace
@@ -72,7 +78,7 @@ final class AppState {
         hidesAmounts = defaults.bool(forKey: "hidesAmounts")
     }
 
-    static func launch() -> AppState {
+    private static func launch() -> AppState {
         #if DEBUG
         if let state = TestLaunch.state() { return state }
         #endif
@@ -205,7 +211,8 @@ final class AppState {
         let files = urls.filter { $0.isFileURL && !$0.hasDirectoryPath }
         guard !files.isEmpty, workspace.openProblem == nil else { return }
         useOwnData()
-        waitingFiles += files
+        // The system can announce one file twice.
+        for file in files where !waitingFiles.contains(file) && (sheet == nil || file != openFile) { waitingFiles.append(file) }
         // Something that is being typed comes first.
         if sheet == nil { nextImport() }
     }
@@ -227,6 +234,7 @@ final class AppState {
             return
         }
         let url = waitingFiles.removeFirst()
+        openFile = url
         let session = ImportSession(fileName: url.lastPathComponent, library: workspace.library, currency: workspace.baseCurrency)
         sheet = .importing(session)
         Task { await session.read { try Data(contentsOf: url) } }

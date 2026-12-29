@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The menu bar.
 struct AppCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
     var state: AppState
 
     static let website = URL(string: "https://github.com/tadeassindelarcz-create/Folio")!
@@ -11,6 +12,7 @@ struct AppCommands: Commands {
     private var isSample: Bool { state.workspace.isSample }
 
     var body: some Commands {
+        let _ = state.openWindow = { openWindow(id: "main") }
         CommandGroup(after: .appInfo) {
             Link("Check for a New Version…", destination: Self.website.appending(path: "releases/latest"))
         }

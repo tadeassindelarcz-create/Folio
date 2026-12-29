@@ -5,8 +5,8 @@ import Foundation
 /// Lets the interface tests start with known contents, away from the user's data and without a network.
 enum TestLaunch {
     @MainActor static func state() -> AppState? {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard arguments.contains("--testing") else { return nil }
+        let environment = ProcessInfo.processInfo.environment
+        guard let contents = environment["FOLIO_TEST"] else { return nil }
         let folder = FileManager.default.temporaryDirectory.appending(path: "FolioTest-\(UUID())")
         let defaults = UserDefaults(suiteName: "FolioTest-\(UUID())") ?? .standard
         defaults.set("EUR", forKey: "baseCurrency")
@@ -15,11 +15,8 @@ enum TestLaunch {
             client: MarketClient(transport: NoNetwork()), defaults: defaults)
         let state = AppState(workspace: workspace, defaults: defaults)
         workspace.open()
-        if arguments.contains("--sample") { workspace.showSample() }
-        if let index = arguments.firstIndex(of: "--import"), arguments.indices.contains(index + 1) {
-            let file = URL(fileURLWithPath: arguments[index + 1])
-            Task { state.importFiles([file]) }
-        }
+        if contents == "sample" { workspace.showSample() }
+        if let file = environment["FOLIO_IMPORT"] { Task { state.importFiles([URL(filePath: file)]) } }
         return state
     }
 

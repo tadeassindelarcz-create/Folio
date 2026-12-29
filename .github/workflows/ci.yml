@@ -13,58 +13,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Build and test on macOS ${{ matrix.macos }}
-    runs-on: macos-${{ matrix.macos }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - macos: 26
-            xcode: /Applications/Xcode.app
-          # An older system, with the newest Xcode that runs on it.
-          - macos: 15
-            xcode: /Applications/Xcode_26.3.app
+  newest:
+    name: macOS 26
+    uses: ./.github/workflows/test.yml
+    with:
+      macos: "26"
+      xcode: /Applications/Xcode.app
+      makes-download: true
+
+  # An older system, with the newest Xcode that runs on it.
+  older:
+    name: macOS 15
+    uses: ./.github/workflows/test.yml
+    with:
+      macos: "15"
+      xcode: /Applications/Xcode_26.3.app
+
+  # Keeps a draft of the next version ready: the disk image that was just tested and screenshots to look at.
+  # People can download it once the draft is published on the Releases page.
+  draft:
+    name: Draft the next version
+    needs: newest
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
-      DEVELOPER_DIR: ${{ matrix.xcode }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Test the core library
-        run: swift test --package-path Packages/FolioCore
+      - name: Look for a version that is not out yet
+        id: version
+        run: |
+          version=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' Folio.xcodeproj/project.pbxproj | head -1)
+          if [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2> /dev/null)" != false ]; then
+            echo "next=$version" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Build the app
-        id: app
-        if: ${{ !cancelled() }}
-        run: >
-          xcodebuild build-for-testing -quiet -project Folio.xcodeproj -scheme Folio
-          -destination 'platform=macOS' -derivedDataPath build
+      - uses: actions/download-artifact@v8
+        if: steps.version.outputs.next
 
-      # The interface tests use sample data and no network.
-      - name: Test the app
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        run: >
-          xcodebuild test-without-building -project Folio.xcodeproj -scheme Folio
-          -destination 'platform=macOS' -derivedDataPath build -resultBundlePath Results.xcresult
-
-      - name: Collect screenshots
-        if: ${{ !cancelled() }}
-        run: test ! -d Results.xcresult || xcrun xcresulttool export attachments --path Results.xcresult --output-path Screenshots
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: Screenshots macOS ${{ matrix.macos }}
-          path: Screenshots
-          if-no-files-found: ignore
-
-      - name: Build the download
-        if: matrix.macos == 26
-        run: scripts/make-dmg.sh
-
-      - uses: actions/upload-artifact@v7
-        if: matrix.macos == 26
-        with:
-          name: Folio
-          path: build/Folio.dmg
+      - name: Refresh the draft
+        if: steps.version.outputs.next
+        env:
+          VERSION: ${{ steps.version.outputs.next }}
+        run: |
+          {
+            awk -v version="$VERSION" '/^## /{ on = ($2 == version); next } on' CHANGELOG.md
+            echo
+            echo "**To install:** open \`Folio.dmg\` and drag Folio to Applications. macOS asks you to approve it the first time: see [how to install](https://github.com/$GITHUB_REPOSITORY#install)."
+          } > notes.md
+          (cd "Screenshots macOS 26" && zip -q -r ../Screenshots.zip .)
+          gh release delete "v$VERSION" --yes 2> /dev/null || true
+          gh release create "v$VERSION" Folio/Folio.dmg Screenshots.zip --draft --target "$GITHUB_SHA" --title "Folio $VERSION" --notes-file notes.md

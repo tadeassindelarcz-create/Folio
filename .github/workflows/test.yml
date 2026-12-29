@@ -1,0 +1,67 @@
+name: Test
+
+# Builds Folio and runs every test on one version of macOS.
+on:
+  workflow_call:
+    inputs:
+      macos:
+        type: string
+        required: true
+      xcode:
+        type: string
+        required: true
+      makes-download:
+        description: Also packs the disk image that people download.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: macos-${{ inputs.macos }}
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: ${{ inputs.xcode }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test the core library
+        run: swift test --package-path Packages/FolioCore
+
+      - name: Build the app
+        id: app
+        if: ${{ !cancelled() }}
+        run: >
+          xcodebuild build-for-testing -quiet -project Folio.xcodeproj -scheme Folio
+          -destination 'platform=macOS' -derivedDataPath build
+
+      # The interface tests use sample data and no network.
+      - name: Test the app
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: >
+          xcodebuild test-without-building -project Folio.xcodeproj -scheme Folio
+          -destination 'platform=macOS' -derivedDataPath build -resultBundlePath Results.xcresult
+
+      - name: Collect screenshots
+        if: ${{ !cancelled() }}
+        run: test ! -d Results.xcresult || xcrun xcresulttool export attachments --path Results.xcresult --output-path Screenshots
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: Screenshots macOS ${{ inputs.macos }}
+          path: Screenshots
+          if-no-files-found: ignore
+
+      - name: Build the download
+        if: inputs.makes-download
+        run: scripts/make-dmg.sh
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.makes-download
+        with:
+          name: Folio
+          path: build/Folio.dmg
