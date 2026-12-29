@@ -1,0 +1,456 @@
+import Foundation
+import Testing
+
+@testable import FolioCore
+
+/// Builds protocol buffer messages like the ones Yahoo streams.
+private struct WireWriter {
+    var data = Data()
+
+    mutating func varint(_ value: UInt64) {
+        var rest = value
+        repeat {
+            let byte = UInt8(rest & 0x7F)
+            rest >>= 7
+            data.append(rest == 0 ? byte : byte | 0x80)
+        } while rest != 0
+    }
+    mutating func text(_ number: Int, _ text: String) {
+        varint(UInt64(number << 3 | 2))
+        varint(UInt64(text.utf8.count))
+        data.append(contentsOf: text.utf8)
+    }
+    mutating func float(_ number: Int, _ value: Float) {
+        varint(UInt64(number << 3 | 5))
+        withUnsafeBytes(of: value.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+    }
+    mutating func integer(_ number: Int, _ value: Int) {
+        varint(UInt64(number << 3))
+        varint(UInt64(value))
+    }
+    mutating func signed(_ number: Int, _ value: Int64) {
+        varint(UInt64(number << 3))
+        varint(UInt64(bitPattern: value << 1 ^ value >> 63))
+    }
+}
+
+private func yahooMessage(
+    _ symbol: String, _ price: Float, currency: String? = "USD", change: Float? = nil, session: Int = 1, time: Int64 = 1_760_000_000_000
+) -> String {
+    var writer = WireWriter()
+    writer.text(1, symbol)
+    writer.float(2, price)
+    writer.signed(3, time)
+    if let currency { writer.text(4, currency) }
+    writer.text(5, "NMS")
+    if session != 0 { writer.integer(7, session) }
+    if let change { writer.float(12, change) }
+    writer.signed(27, 2)
+    return "{\"type\":\"pricing\",\"message\":\"\(writer.data.base64EncodedString())\"}"
+}
+
+@Suite struct YahooFeedTests {
+    @Test func readsAStreamMessage() throws {
+        let tick = try #require(YahooFeed.tick(from: yahooMessage("AAPL", 191.55, change: -1.25)))
+        #expect(tick.symbol == "AAPL")
+        #expect(tick.price == 191.55)
+        #expect(tick.change == -1.25)
+        #expect(tick.currency == "USD")
+        #expect(tick.session == .regular)
+        #expect(tick.time == Date(timeIntervalSince1970: 1_760_000_000))
+    }
+
+    @Test func aMissingSessionIsThePreMarket() {
+        #expect(YahooFeed.tick(from: yahooMessage("AAPL", 190, session: 0))?.session == .pre)
+        #expect(YahooFeed.tick(from: yahooMessage("AAPL", 190, session: 2))?.session == .post)
+    }
+
+    @Test(arguments: ["", "{}", "{\"message\":\"!!\"}", "{\"message\":\"CgRBQVBM\"}", "{\"message\":\"/////w==\"}"])
+    func ignoresDamagedMessages(text: String) {
+        #expect(YahooFeed.tick(from: text) == nil)
+    }
+
+    private func chart(
+        currency: String = "USD", times: [Int], closes: [String], price: Double, at time: Int, splits: String = "", offset: Int = 0
+    ) -> Data {
+        Data("""
+            {"chart":{"result":[{"meta":{"currency":"\(currency)","symbol":"X","exchangeName":"NMS","fullExchangeName":"NasdaqGS",
+            "instrumentType":"EQUITY","regularMarketTime":\(time),"gmtoffset":\(offset),"regularMarketPrice":\(price),"longName":"Example Inc.",
+            "chartPreviousClose":50},"timestamp":\(times),"events":{\(splits)},
+            "indicators":{"quote":[{"close":[\(closes.joined(separator: ","))]}]}}],"error":null}}
+            """.utf8)
+    }
+
+    private func stamp(_ day: Int, _ hour: Int = 14) -> Int { Int(at(2025, 1, day, hour, 30).timeIntervalSince1970) }
+
+    @Test func readsAChart() throws {
+        let data = chart(times: [stamp(2), stamp(3), stamp(6)], closes: ["100", "null", "104.5"], price: 105, at: stamp(6, 20))
+        let chart = try YahooFeed.chart(from: data)
+        #expect(chart.name == "Example Inc.")
+        #expect(chart.assetClass == .stock)
+        #expect(chart.quote.price == 105)
+        #expect(chart.quote.previousClose == 100)
+        #expect(chart.history.closes.days.map(\.civil.day) == [2, 6])
+    }
+
+    @Test func penceBecomePounds() throws {
+        let chart = try YahooFeed.chart(from: chart(currency: "GBp", times: [stamp(2)], closes: ["4500"], price: 4600, at: stamp(3)))
+        #expect(chart.quote.currency == "GBP")
+        #expect(chart.quote.price == 46)
+        #expect(chart.history.closes.last?.value == 45)
+        #expect(chart.unit == "GBp")
+    }
+
+    @Test func readsSplits() throws {
+        let split = "\"splits\":{\"1\":{\"date\":\(stamp(3)),\"numerator\":10,\"denominator\":1,\"splitRatio\":\"10:1\"}}"
+        let chart = try YahooFeed.chart(from: chart(times: [stamp(2), stamp(3)], closes: ["10", "11"], price: 11, at: stamp(3), splits: split))
+        #expect(chart.history.splits.map(\.ratio) == [10])
+        #expect(chart.history.close(onOrBefore: Day(year: 2025, month: 1, day: 2)) == 100)
+        #expect(chart.history.close(onOrBefore: Day(year: 2025, month: 1, day: 3)) == 11)
+    }
+
+    @Test func daysAreCountedAtTheExchange() throws {
+        // Midnight UTC on the 6th is already nine in the morning in Tokyo.
+        let chart = try YahooFeed.chart(from: chart(times: [stamp(5, 23)], closes: ["10"], price: 11, at: stamp(6, 5), offset: 32_400))
+        #expect(chart.history.closes.days.map(\.civil.day) == [6])
+    }
+
+    @Test func reportsUnknownSymbols() {
+        let data = Data(#"{"chart":{"result":null,"error":{"code":"Not Found","description":"No data found"}}}"#.utf8)
+        #expect(throws: MarketError.unknownSymbol) { try YahooFeed.chart(from: data) }
+    }
+
+    @Test func readsSearchResults() throws {
+        let data = Data("""
+            {"quotes":[{"exchange":"GER","shortname":"VANGUARD FTSE ALL-WORLD","quoteType":"ETF","symbol":"VWCE.DE","longname":"Vanguard FTSE All-World UCITS ETF","exchDisp":"XETRA"},
+            {"quoteType":"FUTURE","symbol":"ES=F"},{"name":"A company page"},{"quoteType":"CRYPTOCURRENCY","symbol":"UNI7083-USD","shortname":"Uniswap USD"}]}
+            """.utf8)
+        let results = try YahooFeed.searchResults(from: data)
+        #expect(results.map(\.symbol) == ["VWCE", "UNI"])
+        #expect(results.map(\.assetClass) == [.etf, .crypto])
+        #expect(results[0].exchange == "XETRA")
+    }
+}
+
+@Suite struct KrakenFeedTests {
+    @Test func readsATicker() {
+        let text = """
+            {"channel":"ticker","type":"update","data":[{"symbol":"BTC/USD","bid":99999.9,"ask":100000.1,"last":100000.0,"volume":1.5,"change":-2000.0,"change_pct":-1.96}]}
+            """
+        let now = Date()
+        #expect(
+            KrakenFeed.messages(from: text, now: now)
+                == [.quote(symbol: "BTC/USD", Quote(price: 100_000, currency: "USD", previousClose: 102_000, time: now, session: .regular))])
+    }
+
+    @Test func otherMessagesAreHarmless() {
+        #expect(KrakenFeed.messages(from: #"{"channel":"heartbeat"}"#).isEmpty)
+        #expect(KrakenFeed.messages(from: #"{"channel":"status","data":[{"system":"online"}],"type":"update"}"#).isEmpty)
+        #expect(
+            KrakenFeed.messages(from: #"{"error":"Currency pair not supported ABC/USD","method":"subscribe","success":false,"symbol":"ABC/USD"}"#)
+                == [.rejected(symbol: "ABC/USD")])
+        #expect(KrakenFeed.messages(from: "nonsense") == [.other])
+    }
+}
+
+@Suite struct CentralBankTests {
+    @Test func readsTheHistory() throws {
+        let rates = try CentralBankRates.history(fromCSV: "Date,USD,CZK,HRK,\n2025-01-03,1.0299,25.17,N/A,\n2025-01-02,1.0321,25.21,N/A,\n")
+        #expect(rates.keys.sorted() == ["CZK", "USD"])
+        #expect(rates["USD"]?.value(onOrBefore: Day(year: 2025, month: 1, day: 2)) == 1.0321)
+        #expect(rates["USD"]?.last?.value == 1.0299)
+    }
+
+    @Test func readsTheRecentDays() throws {
+        let rates = try CentralBankRates.recent(fromXML: Data("""
+            <?xml version="1.0" encoding="UTF-8"?><gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
+            <Cube><Cube time="2025-01-03"><Cube currency="USD" rate="1.0299"/><Cube currency="CZK" rate="25.17"/></Cube>
+            <Cube time="2025-01-02"><Cube currency="USD" rate="1.0321"/></Cube></Cube></gesmes:Envelope>
+            """.utf8))
+        #expect(rates["USD"]?.days.count == 2)
+        #expect(rates["CZK"]?.last?.value == 25.17)
+    }
+
+    @Test func convertsThroughTheEuro() throws {
+        var table = RateTable()
+        table.merge(daily: ["USD": DaySeries([(Day(index: 1), 1.25)]), "CZK": DaySeries([(Day(index: 1), 25)])])
+        let converter = Converter(rates: table, prices: PriceBook())
+        #expect(close(converter.rate(from: "USD", to: "CZK"), 20))
+        #expect(close(converter.rate(from: "USDT", to: "EUR"), 0.8))
+        #expect(converter.rate(from: "GEL", to: "EUR") == nil)
+        #expect(converter.rate(from: "GEL", to: "GEL") == 1)
+    }
+}
+
+// MARK: - Engine
+
+/// Plays the part of the price services.
+private final class FakeNetwork: MarketTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String: Result<Data, MarketError>] = [:]
+    private var requests: [String] = []
+    private var sockets: [FakeSocket] = []
+    var refusesSockets = false
+
+    func answer(_ part: String, _ result: Result<String, MarketError>) {
+        lock.withLock { answers[part] = result.map { Data($0.utf8) } }
+    }
+    func quote(_ symbol: String, _ price: Double, currency: String = "USD") {
+        answer("/chart/\(symbol)?", .success("""
+            {"chart":{"result":[{"meta":{"currency":"\(currency)","symbol":"\(symbol)","regularMarketPrice":\(price),"regularMarketTime":1760000000},
+            "timestamp":[1759900000,1760000000],"indicators":{"quote":[{"close":[\(price - 1),\(price)]}]}}]}}
+            """))
+    }
+    var asked: [String] { lock.withLock { requests } }
+    var opened: [FakeSocket] { lock.withLock { sockets } }
+
+    func get(_ url: URL) async throws -> Data {
+        try lock.withLock {
+            requests.append(url.absoluteString)
+            let match = answers.first { url.absoluteString.contains($0.key) }?.value
+            return try (match ?? .failure(.unknownSymbol)).get()
+        }
+    }
+    func open(_ url: URL) -> any MarketSocket {
+        lock.withLock {
+            let socket = FakeSocket(host: url.host ?? "", isBroken: refusesSockets)
+            sockets.append(socket)
+            return socket
+        }
+    }
+}
+
+private final class FakeSocket: MarketSocket, @unchecked Sendable {
+    let host: String
+    private let isBroken: Bool
+    private let messages: AsyncStream<String>
+    private let input: AsyncStream<String>.Continuation
+    private let lock = NSLock()
+    private var written: [String] = []
+
+    init(host: String, isBroken: Bool) {
+        self.host = host
+        self.isBroken = isBroken
+        (messages, input) = AsyncStream.makeStream(of: String.self)
+    }
+    var sent: [String] { lock.withLock { written } }
+    func push(_ text: String) { input.yield(text) }
+    func send(_ text: String) async throws {
+        if isBroken { throw MarketError.offline }
+        lock.withLock { written.append(text) }
+    }
+    func receive() async throws -> String {
+        for await message in messages { return message }
+        throw MarketError.offline
+    }
+    func close() { input.finish() }
+}
+
+/// Collects what the engine reports.
+private actor Listener {
+    var quotes: [String: Quote] = [:]
+    var histories: [String: PriceHistory] = [:]
+    var rates: [String: Double] = [:]
+    var daily: [String: DaySeries] = [:]
+    var unknown: Set<String> = []
+    var statuses: [MarketEngine.Status] = []
+
+    func hasRatesAndQuotes(_ count: Int) -> Bool { quotes.count == count && rates["USD"] != nil }
+
+    func follow(_ engine: MarketEngine) async {
+        for await event in engine.events {
+            switch event {
+            case .quotes(let new): quotes.merge(new) { $1 }
+            case .history(let symbol, let history): histories[symbol] = history
+            case .dailyRates(let new): daily.merge(new) { $1 }
+            case .liveRates(let new): rates.merge(new) { $1 }
+            case .unknown(let symbol): unknown.insert(symbol)
+            case .status(let status): statuses.append(status)
+            }
+        }
+    }
+}
+
+@Suite struct MarketEngineTests {
+    private static var quick: MarketEngine.Timing {
+        var timing = MarketEngine.Timing()
+        timing.heartbeat = .milliseconds(30)
+        timing.bundle = .milliseconds(5)
+        timing.retry = .milliseconds(10)
+        timing.longestRetry = .milliseconds(40)
+        timing.spacing = .milliseconds(1)
+        timing.check = .milliseconds(20)
+        return timing
+    }
+
+    private func demand(live: Set<String>, history: [String: Day] = [:]) -> MarketDemand {
+        var demand = MarketDemand()
+        demand.live = live
+        demand.history = history
+        demand.currencies = ["USD"]
+        return demand
+    }
+
+    private func start(_ network: FakeNetwork, _ demand: MarketDemand, timing: MarketEngine.Timing = quick) async -> (MarketEngine, Listener) {
+        network.answer("eurofxref-hist", .failure(.badResponse))
+        let engine = MarketEngine(client: MarketClient(transport: network), timing: timing)
+        let listener = Listener()
+        Task { await listener.follow(engine) }
+        await engine.update(demand)
+        return (engine, listener)
+    }
+
+    private func eventually(_ what: Comment, _ check: () async -> Bool) async throws {
+        for _ in 0..<400 {
+            if await check() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("Never happened: \(what)")
+    }
+
+    @Test func streamsPrices() async throws {
+        let network = FakeNetwork()
+        let (engine, listener) = await start(network, demand(live: ["AAPL", "BTC-USD"]))
+        try await eventually("both streams open") { network.opened.count == 2 && network.opened.allSatisfy { !$0.sent.isEmpty } }
+        let yahoo = try #require(network.opened.first { $0.host.contains("yahoo") })
+        let kraken = try #require(network.opened.first { $0.host.contains("kraken") })
+        #expect(yahoo.sent[0] == #"{"subscribe":["AAPL","BTC-USD","EURUSD=X"]}"#)
+        #expect(kraken.sent[0].contains(#""symbol":["BTC/USD"]"#))
+
+        yahoo.push(yahooMessage("AAPL", 200, change: 5))
+        yahoo.push(yahooMessage("EURUSD=X", 1.1))
+        kraken.push(#"{"channel":"ticker","data":[{"symbol":"BTC/USD","last":100000.0,"change":1000.0}]}"#)
+        try await eventually("prices arrive") { await listener.hasRatesAndQuotes(2) }
+        #expect(await listener.quotes["AAPL"]?.previousClose == 195)
+        #expect(await listener.quotes["BTC-USD"]?.previousClose == 99_000)
+        #expect(await listener.rates["USD"] == 1.1)
+        #expect(await listener.statuses.last == .live)
+
+        // Kraken has just spoken, so a slower price for the same coin is ignored. So are trades after hours.
+        yahoo.push(yahooMessage("BTC-USD", 90000))
+        yahoo.push(yahooMessage("AAPL", 210, session: 2))
+        yahoo.push(yahooMessage("AAPL", 201, change: 6))
+        try await eventually("the next price arrives") { await listener.quotes["AAPL"]?.price == 201 }
+        #expect(await listener.quotes["BTC-USD"]?.price == 100_000)
+        try await eventually("the subscription is repeated") { yahoo.sent.count > 1 }
+        await engine.stop()
+    }
+
+    @Test func reconnectsAfterALostConnection() async throws {
+        let network = FakeNetwork()
+        let (engine, listener) = await start(network, demand(live: ["AAPL"]))
+        try await eventually("the stream opens") { network.opened.first?.sent.isEmpty == false }
+        network.opened[0].push(yahooMessage("AAPL", 200))
+        try await eventually("a price arrives") { await listener.quotes["AAPL"]?.price == 200 }
+        network.opened[0].close()
+        try await eventually("a second stream opens") { network.opened.count >= 2 && !network.opened[1].sent.isEmpty }
+        network.opened[1].push(yahooMessage("AAPL", 201))
+        try await eventually("prices go on") { await listener.quotes["AAPL"]?.price == 201 }
+        await engine.stop()
+    }
+
+    @Test func asksOneByOneWithoutAStream() async throws {
+        let network = FakeNetwork()
+        network.refusesSockets = true
+        network.quote("AAPL", 200)
+        let (engine, listener) = await start(network, demand(live: ["AAPL", "NOPE"], history: ["AAPL": Day(year: 2025, month: 1, day: 1)]))
+        try await eventually("the price is requested") { await listener.quotes["AAPL"]?.price == 200 }
+        try await eventually("the history is requested") { await listener.histories["AAPL"]?.closes.days.count == 2 }
+        try await eventually("the unknown symbol is reported") { await listener.unknown == ["NOPE"] }
+        #expect(await listener.quotes["AAPL"]?.previousClose == 199)
+        #expect(await listener.statuses.contains(.polling))
+        await engine.stop()
+    }
+
+    @Test func aBusyServiceIsLeftAlone() async throws {
+        let network = FakeNetwork()
+        network.refusesSockets = true
+        network.answer("/chart/", .failure(.busy))
+        let (engine, listener) = await start(network, demand(live: ["AAPL", "MSFT", "KO"]))
+        try await eventually("the pause is reported") {
+            await listener.statuses.contains { if case .busy = $0 { true } else { false } }
+        }
+        let count = network.asked.count
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(network.asked.count == count)
+        await engine.stop()
+    }
+
+    @Test func savedHistoriesAreNotLoadedAgain() async throws {
+        let network = FakeNetwork()
+        network.quote("AAPL", 200)
+        network.quote("MSFT", 400)
+        network.answer("eurofxref-hist", .failure(.badResponse))
+        let first = Day(year: 2025, month: 1, day: 1)
+        var prices = PriceBook()
+        prices.histories["AAPL"] = PriceHistory(currency: "USD", closes: DaySeries([(first, 100)]), fetched: Date())
+        let engine = MarketEngine(client: MarketClient(transport: network), timing: Self.quick)
+        let listener = Listener()
+        Task { await listener.follow(engine) }
+        await engine.seed(prices: prices, rates: RateTable())
+        await engine.update(demand(live: [], history: ["AAPL": first, "MSFT": first]))
+        try await eventually("the missing one is loaded") { await listener.histories["MSFT"] != nil }
+        #expect(await listener.histories["AAPL"] == nil)
+        #expect(!network.asked.contains { $0.contains("/chart/AAPL") })
+        await engine.stop()
+    }
+}
+
+@Suite struct ResolverTests {
+    private func trade(_ instrument: Instrument, _ price: String) -> Transaction {
+        Transaction(
+            accountID: UUID(), instrumentID: instrument.id, kind: .buy, date: Date(timeIntervalSince1970: 1_760_000_000), quantity: 1,
+            price: d(price), priceCurrency: instrument.currency, currency: instrument.currency)
+    }
+
+    @Test func findsAnIsinInTheRightCurrency() async throws {
+        let network = FakeNetwork()
+        network.answer("search?q=IE00B4L5Y983", .success(#"{"quotes":[{"symbol":"SWDA.L","quoteType":"ETF"},{"symbol":"EUNL.DE","quoteType":"ETF"}]}"#))
+        network.quote("SWDA.L", 110, currency: "USD")
+        network.quote("EUNL.DE", 100, currency: "EUR")
+        let instrument = Instrument(assetClass: .etf, symbol: "", name: "World", isin: "IE00B4L5Y983", currency: "EUR")
+        let listing = try await MarketClient(transport: network).resolve(instrument, trades: [trade(instrument, "101")])
+        #expect(listing?.symbol == "EUNL.DE")
+    }
+
+    @Test func anotherCurrencyIsBetterThanNothing() async throws {
+        let network = FakeNetwork()
+        network.answer("search?q=IE00B4L5Y983", .success(#"{"quotes":[{"symbol":"SWDA.L","quoteType":"ETF"}]}"#))
+        network.quote("SWDA.L", 110, currency: "USD")
+        let instrument = Instrument(assetClass: .etf, symbol: "", name: "World", isin: "IE00B4L5Y983", currency: "EUR")
+        #expect(try await MarketClient(transport: network).resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "SWDA.L")
+    }
+
+    @Test func aTickerWithTheWrongPriceIsNotAccepted() async throws {
+        let network = FakeNetwork()
+        network.answer("search?q=ABC", .success(#"{"quotes":[{"symbol":"ABC.DE","quoteType":"EQUITY"},{"symbol":"ABC.PA","quoteType":"EQUITY"}]}"#))
+        network.quote("ABC.DE", 9, currency: "EUR")
+        network.quote("ABC.PA", 100, currency: "EUR")
+        let instrument = Instrument(assetClass: .stock, symbol: "ABC", name: "ABC", currency: "EUR")
+        #expect(try await MarketClient(transport: network).resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "ABC.PA")
+    }
+
+    @Test func givesUpWhenNothingFits() async throws {
+        let network = FakeNetwork()
+        network.answer("search?q=ABC", .success(#"{"quotes":[]}"#))
+        let instrument = Instrument(assetClass: .stock, symbol: "ABC", name: "ABC", currency: "EUR")
+        #expect(try await MarketClient(transport: network).resolve(instrument, trades: []) == nil)
+    }
+}
+
+@Suite struct MarketDemandTests {
+    @Test func asksForWhatIsHeldAndForOldHoldingsOnlyTheHistory() throws {
+        var world = World()
+        world.add(.buy, world.fund, day: 3, "1", amount: "100")
+        world.add(.buy, world.share, day: 5, "1", amount: "100", currency: "USD")
+        world.add(.sell, world.share, day: 9, "1", amount: "100", currency: "USD")
+        world.add(.buy, world.coin, day: 7, "1", amount: "20", currency: "ETH", in: world.wallet)
+        let demand = MarketDemand(library: world.library, positions: world.ledger, baseCurrency: "CZK")
+        #expect(demand.live == ["FUND.DE", "BTC-USD"])
+        #expect(demand.history == [
+            "FUND.DE": World.start.advanced(by: 3), "SHRE": World.start.advanced(by: 5), "BTC-USD": World.start.advanced(by: 7),
+            "ETH-USD": World.start.advanced(by: 7),
+        ])
+        #expect(demand.currencies == ["USD", "CZK"])
+    }
+}

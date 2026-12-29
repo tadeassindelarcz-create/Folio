@@ -93,8 +93,7 @@ struct RevolutStocksParser: StatementParser {
                     isin: String(match.3), currency: section)
                 known[ref.symbol] = ref
                 if let held = LooseNumber.parse(String(match.4)) {
-                    statement.closingPositions.append(
-                        .init(instrument: ref, quantity: held, price: LooseNumber.parse(String(match.5))))
+                    statement.closingPositions.append(.init(instrument: ref, quantity: held))
                 }
                 continue
             }

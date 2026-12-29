@@ -118,7 +118,8 @@ public struct ParsedStatement: Sendable {
     public struct ClosingPosition: Sendable {
         public var instrument: InstrumentRef
         public var quantity: Decimal
-        public var price: Decimal?
+        /// What was paid per unit on average, when the statement says so.
+        public var averageCost: Decimal?
     }
 
     public var source: StatementSource

@@ -40,11 +40,19 @@ import Testing
     }
 
     #if canImport(PDFKit)
+    /// Reads a PDF the way the app does. When that fails, the lines show what went wrong.
+    private func statement(_ name: String) throws -> ParsedStatement {
+        let file = try StatementDocument.read(fileName: name, data: fixture(name))
+        do { return try StatementImporter.parse(file) } catch {
+            Issue.record("\(error) in:\n\(file.lines.joined(separator: "\n"))")
+            throw error
+        }
+    }
+
     @Test func readsARealRevolutPDF() throws {
-        let file = try StatementDocument.read(fileName: "revolut.pdf", data: fixture("revolut-stocks.pdf"))
-        let statement = try StatementImporter.parse(file)
-        #expect(statement.source == .revolutStocks, "\(file.lines)")
-        #expect(statement.kinds == [.deposit, .buy, .sell, .fee], "\(file.lines)")
+        let statement = try statement("revolut-stocks.pdf")
+        #expect(statement.source == .revolutStocks)
+        #expect(statement.kinds == [.deposit, .buy, .sell, .fee])
         #expect(statement.holdings == ["VWCE": d("1.5")])
         #expect(statement.closingPositions.first?.instrument.isin == "IE00BK5BQT80")
         // It opens with 10, and 300 − 272 + 68.98 − 0.50 is added.
@@ -53,10 +61,9 @@ import Testing
     }
 
     @Test func readsAPageStoredSideways() throws {
-        let file = try StatementDocument.read(fileName: "degiro.pdf", data: fixture("degiro-transactions.pdf"))
-        let statement = try StatementImporter.parse(file)
-        #expect(statement.source == .degiro, "\(file.lines)")
-        #expect(statement.entries.map(\.quantity) == [10, 2], "\(file.lines)")
+        let statement = try statement("degiro-transactions.pdf")
+        #expect(statement.source == .degiro)
+        #expect(statement.entries.map(\.quantity) == [10, 2])
         #expect(statement.entries.map(\.amount) == [d("1102.5"), 430])
         #expect(statement.entries.map(\.fee) == [3, d("3.07")])
     }

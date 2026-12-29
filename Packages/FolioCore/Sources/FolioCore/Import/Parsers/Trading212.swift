@@ -178,7 +178,7 @@ struct Trading212Parser: StatementParser {
                 statement.closingPositions.append(
                     .init(
                         instrument: .init(symbol: String(match.1), isin: String(match.2), currency: quoted.code),
-                        quantity: held, price: LooseNumber.parse(String(match.5), mark: .point).map { $0 * quoted.scale }))
+                        quantity: held, averageCost: LooseNumber.parse(String(match.5), mark: .point).map { $0 * quoted.scale }))
             }
         }
         return statement.entries.isEmpty && statement.closingPositions.isEmpty ? nil : statement

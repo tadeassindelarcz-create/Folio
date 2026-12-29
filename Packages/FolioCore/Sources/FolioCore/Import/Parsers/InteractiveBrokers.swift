@@ -270,7 +270,7 @@ struct InteractiveBrokersParser: StatementParser {
                 var ref = known[row[symbol]] ?? .init(symbol: row[symbol])
                 ref.currency = row[currency].uppercased()
                 statement.closingPositions.append(
-                    .init(instrument: ref, quantity: units, price: LooseNumber.parse(row[price], mark: .point)))
+                    .init(instrument: ref, quantity: units, averageCost: LooseNumber.parse(row[price], mark: .point)))
             }
         }
     }
