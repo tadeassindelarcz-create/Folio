@@ -7,7 +7,8 @@ import Foundation
 public actor MarketEngine {
     public enum Event: Sendable {
         case quotes([String: Quote])
-        case history(String, PriceHistory)
+        /// Daily prices for a symbol, with its name and what kind of thing it is.
+        case listing(String, MarketClient.Listing)
         case dailyRates([String: DaySeries])
         case liveRates([String: Double])
         /// The price service does not know this symbol.
@@ -31,8 +32,6 @@ public actor MarketEngine {
         public var bundle: Duration = .milliseconds(400)
         public var retry: Duration = .seconds(2)
         public var longestRetry: Duration = .seconds(60)
-        /// Pause between single requests, to stay a polite guest.
-        public var spacing: Duration = .milliseconds(300)
         public var check: Duration = .seconds(30)
         public var pollWithoutStream: TimeInterval = 120
         public var pollWithStream: TimeInterval = 1800
@@ -293,7 +292,7 @@ public actor MarketEngine {
             units[symbol] = listing.unit
             // Prices can start later than the first purchase, for example after a listing moved.
             histories[symbol] = (min(start, listing.history.closes.first?.day ?? start), now)
-            output.yield(.history(symbol, listing.history))
+            output.yield(.listing(symbol, listing))
             offer(listing.quote, for: symbol)
             lastAsked[symbol] = now
         }
@@ -329,7 +328,7 @@ public actor MarketEngine {
 
     private var isPaused: Bool { busyUntil.map { $0 > Date() } ?? false }
 
-    /// Makes one request, remembers how it went and leaves a pause after it.
+    /// Makes one request and remembers how it went.
     private func attempt<T: Sendable>(symbol: String? = nil, _ request: @Sendable () async throws -> T) async -> T? {
         guard !isPaused else { return nil }
         defer { report() }
@@ -337,7 +336,6 @@ public actor MarketEngine {
             let result = try await request()
             lastFailed = false
             busyUntil = nil
-            try? await Task.sleep(for: timing.spacing)
             return result
         } catch MarketError.busy {
             busyUntil = Date().addingTimeInterval(timing.pauseWhenBusy)

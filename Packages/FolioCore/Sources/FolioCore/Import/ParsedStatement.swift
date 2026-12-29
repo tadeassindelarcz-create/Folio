@@ -197,7 +197,7 @@ public enum StatementImporter {
             guard var statement = try parser.parse(document) else { continue }
             guard !statement.entries.isEmpty || !statement.balances.isEmpty || !statement.closingPositions.isEmpty
                 || !statement.skipped.isEmpty
-            else { throw ImportError.empty }
+            else { throw ImportError.nothingFound(statement.source.institution) }
             statement.entries.sort { $0.date < $1.date }
             statement.compactBalances()
             return statement

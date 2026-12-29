@@ -34,7 +34,7 @@ private struct WireWriter {
     }
 }
 
-private func yahooMessage(
+func yahooMessage(
     _ symbol: String, _ price: Float, currency: String? = "USD", change: Float? = nil, session: Int = 1, time: Int64 = 1_760_000_000_000
 ) -> String {
     var writer = WireWriter()
@@ -185,7 +185,7 @@ private func yahooMessage(
 // MARK: - Engine
 
 /// Plays the part of the price services.
-private final class FakeNetwork: MarketTransport, @unchecked Sendable {
+final class FakeNetwork: MarketTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [String: Result<Data, MarketError>] = [:]
     private var requests: [String] = []
@@ -220,7 +220,7 @@ private final class FakeNetwork: MarketTransport, @unchecked Sendable {
     }
 }
 
-private final class FakeSocket: MarketSocket, @unchecked Sendable {
+final class FakeSocket: MarketSocket, @unchecked Sendable {
     let host: String
     private let isBroken: Bool
     private let messages: AsyncStream<String>
@@ -246,6 +246,27 @@ private final class FakeSocket: MarketSocket, @unchecked Sendable {
     func close() { input.finish() }
 }
 
+extension MarketEngine.Timing {
+    static var quick: MarketEngine.Timing {
+        var timing = MarketEngine.Timing()
+        timing.heartbeat = .milliseconds(30)
+        timing.bundle = .milliseconds(5)
+        timing.retry = .milliseconds(10)
+        timing.longestRetry = .milliseconds(40)
+        timing.check = .milliseconds(20)
+        return timing
+    }
+}
+
+/// Waits until something has happened, for at most a few seconds.
+func eventually(_ what: Comment, isolation: isolated (any Actor)? = #isolation, _ check: () async throws -> Bool) async throws {
+    for _ in 0..<600 {
+        if try await check() { return }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    Issue.record("Never happened: \(what)")
+}
+
 /// Collects what the engine reports.
 private actor Listener {
     var quotes: [String: Quote] = [:]
@@ -261,7 +282,7 @@ private actor Listener {
         for await event in engine.events {
             switch event {
             case .quotes(let new): quotes.merge(new) { $1 }
-            case .history(let symbol, let history): histories[symbol] = history
+            case .listing(let symbol, let listing): histories[symbol] = listing.history
             case .dailyRates(let new): daily.merge(new) { $1 }
             case .liveRates(let new): rates.merge(new) { $1 }
             case .unknown(let symbol): unknown.insert(symbol)
@@ -272,17 +293,6 @@ private actor Listener {
 }
 
 @Suite struct MarketEngineTests {
-    private static var quick: MarketEngine.Timing {
-        var timing = MarketEngine.Timing()
-        timing.heartbeat = .milliseconds(30)
-        timing.bundle = .milliseconds(5)
-        timing.retry = .milliseconds(10)
-        timing.longestRetry = .milliseconds(40)
-        timing.spacing = .milliseconds(1)
-        timing.check = .milliseconds(20)
-        return timing
-    }
-
     private func demand(live: Set<String>, history: [String: Day] = [:]) -> MarketDemand {
         var demand = MarketDemand()
         demand.live = live
@@ -291,21 +301,13 @@ private actor Listener {
         return demand
     }
 
-    private func start(_ network: FakeNetwork, _ demand: MarketDemand, timing: MarketEngine.Timing = quick) async -> (MarketEngine, Listener) {
+    private func start(_ network: FakeNetwork, _ demand: MarketDemand, timing: MarketEngine.Timing = .quick) async -> (MarketEngine, Listener) {
         network.answer("eurofxref-hist", .failure(.badResponse))
-        let engine = MarketEngine(client: MarketClient(transport: network), timing: timing)
+        let engine = MarketEngine(client: MarketClient(transport: network, spacing: .zero), timing: timing)
         let listener = Listener()
         Task { await listener.follow(engine) }
         await engine.update(demand)
         return (engine, listener)
-    }
-
-    private func eventually(_ what: Comment, _ check: () async -> Bool) async throws {
-        for _ in 0..<400 {
-            if await check() { return }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        Issue.record("Never happened: \(what)")
     }
 
     @Test func streamsPrices() async throws {
@@ -384,7 +386,7 @@ private actor Listener {
         let first = Day(year: 2025, month: 1, day: 1)
         var prices = PriceBook()
         prices.histories["AAPL"] = PriceHistory(currency: "USD", closes: DaySeries([(first, 100)]), fetched: Date())
-        let engine = MarketEngine(client: MarketClient(transport: network), timing: Self.quick)
+        let engine = MarketEngine(client: MarketClient(transport: network, spacing: .zero), timing: .quick)
         let listener = Listener()
         Task { await listener.follow(engine) }
         await engine.seed(prices: prices, rates: RateTable())
@@ -409,7 +411,7 @@ private actor Listener {
         network.quote("SWDA.L", 110, currency: "USD")
         network.quote("EUNL.DE", 100, currency: "EUR")
         let instrument = Instrument(assetClass: .etf, symbol: "", name: "World", isin: "IE00B4L5Y983", currency: "EUR")
-        let listing = try await MarketClient(transport: network).resolve(instrument, trades: [trade(instrument, "101")])
+        let listing = try await MarketClient(transport: network, spacing: .zero).resolve(instrument, trades: [trade(instrument, "101")])
         #expect(listing?.symbol == "EUNL.DE")
     }
 
@@ -418,7 +420,7 @@ private actor Listener {
         network.answer("search?q=IE00B4L5Y983", .success(#"{"quotes":[{"symbol":"SWDA.L","quoteType":"ETF"}]}"#))
         network.quote("SWDA.L", 110, currency: "USD")
         let instrument = Instrument(assetClass: .etf, symbol: "", name: "World", isin: "IE00B4L5Y983", currency: "EUR")
-        #expect(try await MarketClient(transport: network).resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "SWDA.L")
+        #expect(try await MarketClient(transport: network, spacing: .zero).resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "SWDA.L")
     }
 
     @Test func aTickerWithTheWrongPriceIsNotAccepted() async throws {
@@ -427,14 +429,14 @@ private actor Listener {
         network.quote("ABC.DE", 9, currency: "EUR")
         network.quote("ABC.PA", 100, currency: "EUR")
         let instrument = Instrument(assetClass: .stock, symbol: "ABC", name: "ABC", currency: "EUR")
-        #expect(try await MarketClient(transport: network).resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "ABC.PA")
+        #expect(try await MarketClient(transport: network, spacing: .zero).resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "ABC.PA")
     }
 
     @Test func givesUpWhenNothingFits() async throws {
         let network = FakeNetwork()
         network.answer("search?q=ABC", .success(#"{"quotes":[]}"#))
         let instrument = Instrument(assetClass: .stock, symbol: "ABC", name: "ABC", currency: "EUR")
-        #expect(try await MarketClient(transport: network).resolve(instrument, trades: []) == nil)
+        #expect(try await MarketClient(transport: network, spacing: .zero).resolve(instrument, trades: []) == nil)
     }
 }
 

@@ -53,6 +53,8 @@ public struct StatementDocument: Sendable {
 
 public enum ImportError: Error, Equatable, Sendable {
     case empty
+    /// A known layout with nothing in it that could be used.
+    case nothingFound(String)
     case unreadable
     case legacyExcel
     case passwordProtected
@@ -67,6 +69,8 @@ extension ImportError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .empty: "The file is empty."
+        case .nothingFound(let source):
+            "This looks like a statement from \(source), but there are no transactions in it that Folio can read. If there should be some, export it again as CSV or Excel."
         case .unreadable: "The file could not be read. It may be damaged or not be a statement."
         case .legacyExcel: "This is an old Excel file (.xls). Save it as .xlsx or .csv and try again."
         case .passwordProtected: "The PDF is protected with a password. Save a copy without one and try again."

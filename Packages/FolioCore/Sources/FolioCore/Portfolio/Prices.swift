@@ -51,6 +51,9 @@ public struct PriceHistory: Codable, Hashable, Sendable {
         closes.value(onOrBefore: day).map { $0 * splitFactor(after: day) }
     }
 
+    /// Puts a price that was really paid on the same scale as `closes`.
+    public func adjusted(_ price: Double, paidOn day: Day) -> Double { price / splitFactor(after: day) }
+
     func splitFactor(after day: Day) -> Double {
         splits.reduce(1) { $1.day > day ? $0 * $1.ratio : $0 }
     }

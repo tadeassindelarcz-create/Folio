@@ -7,15 +7,20 @@ public struct HistoryPoint: Identifiable, Hashable, Sendable {
     public var cash: Double
     /// What was paid for the units held on that day.
     public var invested: Double
+    /// Profit from sales and income up to that day, less fees.
+    public var earned: Double
 
     public var id: Day { day }
     public var netWorth: Double { investments + cash }
+    /// Everything the investments have made so far, whether it was sold or not.
+    public var gain: Double { investments - invested + earned }
 
-    public init(day: Day, investments: Double, cash: Double, invested: Double) {
+    public init(day: Day, investments: Double, cash: Double, invested: Double, earned: Double = 0) {
         self.day = day
         self.investments = investments
         self.cash = cash
         self.invested = invested
+        self.earned = earned
     }
 }
 
@@ -29,6 +34,7 @@ public enum PortfolioHistory {
         let count = first.distance(to: today) + 1
         var investments = [Double](repeating: 0, count: count)
         var invested = investments
+        var earned = investments
         var money = investments
         var rates = RateCache(converter: converter, base: baseCurrency)
 
@@ -46,6 +52,7 @@ public enum PortfolioHistory {
                 let index = first.distance(to: day)
                 guard index < count else { break }
                 invested[index] += current.cost
+                earned[index] += current.earned
                 guard current.quantity > 0 else { continue }
 
                 var price: (value: Double, currency: String)?
@@ -78,7 +85,8 @@ public enum PortfolioHistory {
 
         return (0..<count).map { index in
             HistoryPoint(
-                day: first.advanced(by: index), investments: investments[index], cash: money[index], invested: invested[index])
+                day: first.advanced(by: index), investments: investments[index], cash: money[index], invested: invested[index],
+                earned: earned[index])
         }
     }
 

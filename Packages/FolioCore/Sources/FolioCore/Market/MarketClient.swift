@@ -3,8 +3,38 @@ import Foundation
 /// Single requests to the price services.
 public struct MarketClient: Sendable {
     let transport: any MarketTransport
+    private let pace: Pace
 
-    public init(transport: any MarketTransport = NetworkTransport()) { self.transport = transport }
+    /// - Parameter spacing: the least time between two requests, to stay a polite guest.
+    public init(transport: any MarketTransport = NetworkTransport(), spacing: Duration = .milliseconds(250)) {
+        self.transport = transport
+        pace = Pace(spacing: spacing)
+    }
+
+    /// Hands out moments at which a request may start.
+    private actor Pace {
+        private let spacing: Duration
+        private var next = ContinuousClock.now
+
+        init(spacing: Duration) { self.spacing = spacing }
+
+        func turn() async throws {
+            let slot = max(ContinuousClock.now, next)
+            next = slot + spacing
+            try await Task.sleep(until: slot)
+        }
+    }
+
+    private func get(_ host: String, _ path: String, _ items: [URLQueryItem] = []) async throws -> Data {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = host
+        components.path = path
+        if !items.isEmpty { components.queryItems = items }
+        guard let url = components.url else { throw MarketError.unknownSymbol }
+        try await pace.turn()
+        return try await transport.get(url)
+    }
 
     /// What a price service knows about one symbol.
     public struct Listing: Sendable {
@@ -40,8 +70,7 @@ public struct MarketClient: Sendable {
         } else {
             items.append(URLQueryItem(name: "range", value: "5d"))
         }
-        let data = try await transport.get(try Self.url("query1.finance.yahoo.com", "/v8/finance/chart/" + symbol, items))
-        return Listing(try YahooFeed.chart(from: data, now: now))
+        return Listing(try YahooFeed.chart(from: try await get("query1.finance.yahoo.com", "/v8/finance/chart/" + symbol, items), now: now))
     }
 
     public func search(_ text: String) async throws -> [SearchResult] {
@@ -49,24 +78,13 @@ public struct MarketClient: Sendable {
             URLQueryItem(name: "q", value: text), URLQueryItem(name: "quotesCount", value: "12"), URLQueryItem(name: "newsCount", value: "0"),
             URLQueryItem(name: "listsCount", value: "0"),
         ]
-        return try YahooFeed.searchResults(from: try await transport.get(try Self.url("query1.finance.yahoo.com", "/v1/finance/search", items)))
+        return try YahooFeed.searchResults(from: try await get("query1.finance.yahoo.com", "/v1/finance/search", items))
     }
 
     /// Central bank rates: everything since 1999, or only the last 90 days.
     public func dailyRates(full: Bool) async throws -> [String: DaySeries] {
-        let path = "/stats/eurofxref/" + (full ? "eurofxref-hist.zip" : "eurofxref-hist-90d.xml")
-        let data = try await transport.get(try Self.url("www.ecb.europa.eu", path, []))
+        let data = try await get("www.ecb.europa.eu", "/stats/eurofxref/" + (full ? "eurofxref-hist.zip" : "eurofxref-hist-90d.xml"))
         return full ? try CentralBankRates.history(fromArchive: data) : try CentralBankRates.recent(fromXML: data)
-    }
-
-    private static func url(_ host: String, _ path: String, _ items: [URLQueryItem]) throws -> URL {
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = host
-        components.path = path
-        if !items.isEmpty { components.queryItems = items }
-        guard let url = components.url else { throw MarketError.unknownSymbol }
-        return url
     }
 
     // MARK: Matching

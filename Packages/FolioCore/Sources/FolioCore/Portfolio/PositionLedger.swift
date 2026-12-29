@@ -58,6 +58,8 @@ public struct PositionLedger: Sendable {
         var day: Day
         var quantity: Double
         var cost: Double
+        /// Profit from sales and income so far, less fees.
+        var earned: Double
         var tradePrice: Position.TradePrice?
     }
 
@@ -307,7 +309,8 @@ private struct InstrumentBook {
         let all = lots.values.joined()
         let step = PositionLedger.Step(
             day: Day(transaction.date), quantity: all.reduce(Decimal(0)) { $0 + $1.quantity }.doubleValue,
-            cost: all.reduce(0) { $0 + $1.cost }, tradePrice: position.lastTrade)
+            cost: all.reduce(0) { $0 + $1.cost }, earned: position.realizedGain + position.income - position.fees,
+            tradePrice: position.lastTrade)
         if steps.last?.day == step.day { steps[steps.count - 1] = step } else { steps.append(step) }
     }
 
