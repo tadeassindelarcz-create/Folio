@@ -1,4 +1,5 @@
 import FolioCore
+import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -48,6 +49,8 @@ struct Notice: Identifiable {
 @MainActor @Observable
 final class AppState {
     static let current = launch()
+    /// Never holds names or amounts.
+    static let log = Logger(subsystem: "io.github.tadeassindelarcz-create.Folio", category: "app")
 
     let workspace: Workspace
     @ObservationIgnored let defaults: UserDefaults
@@ -68,6 +71,8 @@ final class AppState {
     @ObservationIgnored weak var undoManager: UndoManager?
     /// Shows the main window. Only SwiftUI knows how, so it is filled in from there.
     @ObservationIgnored var openWindow: () -> Void = {}
+    /// Files that start the app arrive before there is a window to show them in.
+    @ObservationIgnored private var hasWindow = false
     @ObservationIgnored private var waitingFiles: [URL] = []
     /// The file on the screen.
     @ObservationIgnored private var openFile: URL?
@@ -214,7 +219,13 @@ final class AppState {
         // The system can announce one file twice.
         for file in files where !waitingFiles.contains(file) && (sheet == nil || file != openFile) { waitingFiles.append(file) }
         // Something that is being typed comes first.
-        if sheet == nil { nextImport() }
+        if sheet == nil, hasWindow { nextImport() }
+    }
+
+    func windowAppeared() {
+        Self.log.notice("Window appeared, \(self.waitingFiles.count) files waiting")
+        hasWindow = true
+        if sheet == nil, !waitingFiles.isEmpty { importLater() }
     }
 
     /// A new sheet can only open once the last one is out of the way.

@@ -23,7 +23,7 @@ public enum TransactionExport {
     }
 
     private static func stamp(_ date: Date) -> String {
-        let seconds = Int(date.timeIntervalSince1970) - Int(Day(date).start.timeIntervalSince1970)
+        let seconds = Int(max(0, min(86_399, date.timeIntervalSince(Day(date).start))))
         func two(_ number: Int) -> String { number < 10 ? "0\(number)" : "\(number)" }
         return "\(Day(date).text) \(two(seconds / 3600)):\(two(seconds / 60 % 60)):\(two(seconds % 60))"
     }

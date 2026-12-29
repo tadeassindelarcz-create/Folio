@@ -79,6 +79,12 @@ import Testing
         #expect(!Day(year: 2026, month: 12, day: 28).isWeekend)
     }
 
+    @Test func impossibleDatesStayInReach() {
+        for seconds in [1e300, -1e300, .infinity, .nan] {
+            #expect(abs(Day(Date(timeIntervalSince1970: seconds)).index) == 1_000_000)
+        }
+    }
+
     @Test func seriesFindsTheLastKnownValue() {
         let series = DaySeries([(Day(index: 10), 1.5), (Day(index: 13), 2), (Day(index: 14), .nan)])
         #expect(series.value(onOrBefore: Day(index: 9)) == nil)
@@ -118,6 +124,18 @@ import Testing
         let rows = try #require(sheets.first).rows
         #expect(rows.contains { $0.contains("Test Person") && $0.contains("EUR") && $0.contains("812.4") })
         #expect(rows.contains { $0.contains("9002") && $0.contains("2025-01-03 10:30:05") && $0.contains("-120.6") })
+    }
+
+    @Test func copesWithCellsThatMakeNoSense() throws {
+        let sheets = try XLSXReader.read(archive([
+            ("xl/workbook.xml", #"<workbook><sheets><sheet name="One"/></sheets></workbook>"#),
+            ("xl/styles.xml", #"<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>"#),
+            ("xl/worksheets/sheet1.xml", """
+                <worksheet><sheetData><row><c r="A1" s="1"><v>45000.5</v></c><c r="B1" s="1"><v>1e300</v></c>
+                <c r="ZZZZZZZZZZZZZZZZZZZZZZ1"><v>7</v></c><c r="D1"><v>8</v></c></row></sheetData></worksheet>
+                """),
+        ]))
+        #expect(sheets == [Sheet(name: "One", rows: [["2023-03-15 12:00:00", "1e300", "", "8"]])])
     }
 
     @Test func opensStatementsInArchives() throws {

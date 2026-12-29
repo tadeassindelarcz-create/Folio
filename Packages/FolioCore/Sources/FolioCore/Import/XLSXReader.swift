@@ -23,6 +23,9 @@ enum XLSXReader {
         }
     }
 
+    /// 31 December 9999, the last date that Excel knows.
+    private static let lastDate = 2_958_465.999_99
+
     /// Turns an Excel serial date into text. Day 60 is Excel's fictional 29 February 1900.
     static func dateText(serial: Double) -> String {
         let whole = Int(serial.rounded(.down))
@@ -225,7 +228,7 @@ enum XLSXReader {
             case "str", "inlineStr", "d", "e": return text
             case "b": return text == "1" ? "TRUE" : "FALSE"
             default:
-                if dateStyles.indices.contains(style), dateStyles[style], let serial = Double(text), serial > 0 {
+                if dateStyles.indices.contains(style), dateStyles[style], let serial = Double(text), serial > 0, serial <= XLSXReader.lastDate {
                     return XLSXReader.dateText(serial: serial)
                 }
                 // Excel stores 0.1 + 0.2 style noise; 15 digits is what it shows.
@@ -234,11 +237,11 @@ enum XLSXReader {
             }
         }
 
-        /// "BC12" is column 54, counted from zero.
+        /// "BC12" is column 54, counted from zero. Counting stops beyond the widest sheet that Excel allows.
         private static func columnIndex(_ reference: String) -> Int? {
             var index = 0
             for scalar in reference.unicodeScalars {
-                guard ("A"..."Z").contains(scalar) else { break }
+                guard ("A"..."Z").contains(scalar), index < 20_000 else { break }
                 index = index * 26 + Int(scalar.value) - 64
             }
             return index > 0 ? index - 1 : nil

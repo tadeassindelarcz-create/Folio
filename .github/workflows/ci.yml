@@ -17,16 +17,16 @@ jobs:
     name: macOS 26
     uses: ./.github/workflows/test.yml
     with:
-      macos: "26"
+      runner: macos-26
       xcode: /Applications/Xcode.app
       makes-download: true
 
-  # An older system, with the newest Xcode that runs on it.
+  # An older system on an Intel processor, with the newest Xcode that runs on it.
   older:
-    name: macOS 15
+    name: macOS 15, Intel
     uses: ./.github/workflows/test.yml
     with:
-      macos: "15"
+      runner: macos-15-intel
       xcode: /Applications/Xcode_26.3.app
 
   # Keeps a draft of the next version ready: the disk image that was just tested and screenshots to look at.
@@ -64,6 +64,6 @@ jobs:
             echo
             echo "**To install:** open \`Folio.dmg\` and drag Folio to Applications. macOS asks you to approve it the first time: see [how to install](https://github.com/$GITHUB_REPOSITORY#install)."
           } > notes.md
-          (cd "Screenshots macOS 26" && zip -q -r ../Screenshots.zip .)
+          (cd "Screenshots macos-26" && zip -q -r ../Screenshots.zip .)
           gh release delete "v$VERSION" --yes 2> /dev/null || true
           gh release create "v$VERSION" Folio/Folio.dmg Screenshots.zip --draft --target "$GITHUB_SHA" --title "Folio $VERSION" --notes-file notes.md

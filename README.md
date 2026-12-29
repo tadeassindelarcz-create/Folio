@@ -18,7 +18,7 @@ A free Mac app. Your data stays on your Mac.
 
 1. Download [Folio.dmg](https://github.com/tadeassindelarcz-create/Folio/releases/latest/download/Folio.dmg), open it and drag Folio to Applications.
 2. Open Folio. macOS says that it could not verify the app, because it is not signed with a paid Apple developer account. Click **Done**.
-3. Open **System Settings › Privacy & Security**, scroll down to the message about Folio and click **Open Anyway**.
+3. Open **System Settings › Privacy & Security**, scroll down to the message about Folio, click **Open Anyway** and confirm with your password.
 
 You only need to do this once for each version. If you would rather not trust a download, you can [build it yourself](#build-it-yourself).
 
@@ -33,7 +33,7 @@ Choose **File › Import Statements…** or drop files on the window. Take a sta
 | Revolut accounts | Statement, Excel | The account › Statement. Folio reads the balance, not your payments |
 | Trading 212 | History, CSV | Menu › History › Export. One year at a time, with everything ticked |
 | XTB | Cash operations, Excel or CSV | Account history › Cash operations › Export |
-| Interactive Brokers | Activity statement, CSV, in English | Performance & Reports › Statements › Activity |
+| Interactive Brokers | Activity statement or Transaction history, CSV, in English | Performance & Reports › Statements › Activity, or Performance & Reports › Transaction History |
 | Degiro | Transactions and Account statement, CSV or Excel | On the website: Inbox › Transactions › Export, and the same for Account statement |
 | Binance | Transaction history, CSV | On the website: Wallet › Asset History › Export Transaction Records |
 | Coinbase | Transaction history, CSV | On the website: your profile › Taxes › Transaction history |

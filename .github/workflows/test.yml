@@ -1,10 +1,10 @@
 name: Test
 
-# Builds Folio and runs every test on one version of macOS.
+# Builds Folio and runs every test on one kind of Mac.
 on:
   workflow_call:
     inputs:
-      macos:
+      runner:
         type: string
         required: true
       xcode:
@@ -21,7 +21,7 @@ permissions:
 jobs:
   test:
     name: Build and test
-    runs-on: macos-${{ inputs.macos }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: ${{ inputs.xcode }}
@@ -45,6 +45,10 @@ jobs:
           xcodebuild test-without-building -project Folio.xcodeproj -scheme Folio
           -destination 'platform=macOS' -derivedDataPath build -resultBundlePath Results.xcresult
 
+      - name: Open a statement from the Finder
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: scripts/test-opening.sh
+
       - name: Collect screenshots
         if: ${{ !cancelled() }}
         run: test ! -d Results.xcresult || xcrun xcresulttool export attachments --path Results.xcresult --output-path Screenshots
@@ -52,7 +56,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: Screenshots macOS ${{ inputs.macos }}
+          name: Screenshots ${{ inputs.runner }}
           path: Screenshots
           if-no-files-found: ignore
 

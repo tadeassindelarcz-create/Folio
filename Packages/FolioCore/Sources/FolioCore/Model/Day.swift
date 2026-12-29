@@ -8,7 +8,9 @@ public struct Day: Hashable, Comparable, Codable, Sendable, Strideable {
     public init(index: Int) { self.index = index }
 
     public init(_ date: Date) {
-        index = Int((date.timeIntervalSince1970 / 86_400).rounded(.down))
+        let days = (date.timeIntervalSince1970 / 86_400).rounded(.down)
+        // Nobody bought shares in the year 5000, but a damaged file may say so.
+        index = Int(max(-1_000_000, min(1_000_000, days)))
     }
 
     /// Howard Hinnant's days-from-civil algorithm.

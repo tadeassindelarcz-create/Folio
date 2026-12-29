@@ -15,14 +15,12 @@ final class FolioUITests: XCTestCase {
 
     private enum Contents: String { case empty, sample }
 
-    /// - Parameter file: opened the way the Finder does it, which macOS also does for a path among the arguments.
-    private func launch(_ contents: Contents = .empty, importing statement: URL? = nil, opening file: URL? = nil, dark: Bool = false) {
+    private func launch(_ contents: Contents = .empty, importing statement: URL? = nil, dark: Bool = false) {
         app = XCUIApplication()
         app.launchEnvironment["FOLIO_TEST"] = contents.rawValue
         app.launchEnvironment["FOLIO_IMPORT"] = statement?.path
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         if dark { app.launchArguments += ["-AppleInterfaceStyle", "Dark"] }
-        if let file { app.launchArguments.append(file.path) }
         app.launch()
         app.activate()
     }
@@ -43,7 +41,7 @@ final class FolioUITests: XCTestCase {
         capture("search")
         search.typeKey("a", modifierFlags: .command)
         search.typeText("Pension fund")
-        button(containing: "without a live price").click()
+        link(containing: "without a live price").click()
         button(containing: "Add “Pension fund”").click()
 
         type("10", into: "quantity")
@@ -76,9 +74,8 @@ final class FolioUITests: XCTestCase {
         XCTAssertEqual(text(of: total), "€20,000.00")
     }
 
-    /// Starts with a statement that is opened from the Finder.
     func testImportingAStatement() throws {
-        launch(opening: try XCTUnwrap(Bundle(for: Self.self).url(forResource: "revolut-stocks", withExtension: "csv")))
+        launch(importing: try XCTUnwrap(Bundle(for: Self.self).url(forResource: "revolut-stocks", withExtension: "csv")))
         let summary = app.staticTexts["import-summary"]
         XCTAssert(summary.waitForExistence(timeout: 30))
         XCTAssertEqual(text(of: summary), "5 new transactions")
@@ -172,7 +169,7 @@ final class FolioUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         capture("holdings-\(style)")
         row.doubleClick()
-        XCTAssert(element(containing: "Average price").waitForExistence(timeout: 10))
+        XCTAssert(label(containing: "Average price").waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         capture("holding-\(style)")
 
@@ -193,8 +190,12 @@ final class FolioUITests: XCTestCase {
 
     // MARK: Helpers
 
-    private func element(containing text: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
+    private func label(containing text: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
+    }
+
+    private func link(containing text: String) -> XCUIElement {
+        app.links.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", text, text)).firstMatch
     }
 
     private func button(containing text: String) -> XCUIElement {

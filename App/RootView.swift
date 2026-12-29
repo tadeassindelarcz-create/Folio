@@ -38,6 +38,7 @@ struct RootView: View {
             }
         } message: { Text($0.message) }
         .onChange(of: undoManager, initial: true) { state.undoManager = undoManager }
+        .onAppear { state.windowAppeared() }
     }
 
     private var isShowingNotice: Binding<Bool> {
@@ -73,7 +74,9 @@ private struct SheetContent: View {
         case .account(let account): AccountEditor(account: account)
         case .balance(let entry, let account): BalanceEditor(entry: entry, account: account)
         case .instrument(let instrument): InstrumentEditor(instrument: instrument)
-        case .importing(let session): ImportView(session: session).id(ObjectIdentifier(session))
+        case .importing(let session):
+            ImportView(session: session).id(ObjectIdentifier(session))
+                .onAppear { AppState.log.notice("Import on screen") }
         }
     }
 }

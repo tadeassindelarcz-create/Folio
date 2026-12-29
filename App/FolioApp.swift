@@ -13,7 +13,6 @@ struct FolioApp: App {
                 .environment(\.hidesAmounts, state.hidesAmounts)
                 .defaultAppStorage(state.defaults)
                 .frame(minWidth: 880, minHeight: 560)
-                .onOpenURL { state.importFiles([$0]) }
         }
         .defaultSize(width: 1200, height: 800)
         .commands { AppCommands(state: state) }
@@ -33,7 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) { AppState.current.importFiles(urls) }
+    /// Statements that are opened from the Finder or dropped on the Dock icon. SwiftUI's own `onOpenURL` misses the ones that start the app.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        AppState.log.notice("Asked to open \(urls.count) files")
+        AppState.current.importFiles(urls)
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
