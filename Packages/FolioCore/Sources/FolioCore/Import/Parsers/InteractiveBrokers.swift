@@ -1,10 +1,17 @@
 import Foundation
 
-/// Interactive Brokers: the Activity Statement and Flex Queries, both as CSV.
+/// Interactive Brokers: the Activity Statement, the Transaction History and Flex Queries, all as CSV.
 ///
-/// An Activity Statement holds many small tables. The first cell of each line names the table and the
+/// The first two hold many small tables. The first cell of each line names the table and the
 /// second says whether the line is a header or data.
 struct InteractiveBrokersParser: StatementParser {
+    /// Tables that say the file is from Interactive Brokers and in English.
+    private static let tables: Set<String> = [
+        "Trades", "Dividends", "Payment In Lieu Of Dividends", "Withholding Tax", "Interest", "Deposits & Withdrawals", "Fees",
+        "Transaction Fees", "Other Fees", "Corporate Actions", "Open Positions", "Cash Report", "Financial Instrument Information",
+        "Net Asset Value", "Change in NAV", "Account Information", "Transaction History",
+    ]
+
     private struct Section {
         var header: [String]
         var rows: [Table.Row]
@@ -21,11 +28,14 @@ struct InteractiveBrokersParser: StatementParser {
                 "Interactive Brokers PDFs leave out details. In Client Portal, open Statements, choose Activity and download it as CSV.")
         }
         if let sheet = document.sheets.first, let statement = readFlexQuery(sheet) { return statement }
-        guard let rows = document.sheets.first?.rows,
-            rows.prefix(40).contains(where: { $0.count > 2 && $0[0] == "Statement" && $0[1] == "Header" })
-        else { return nil }
+        let sections = split(document.sheets.first?.rows ?? [])
+        guard !Self.tables.isDisjoint(with: sections.keys) else {
+            guard sections["Statement"] != nil || sections.count > 3 else { return nil }
+            throw ImportError.wrongExport(
+                "Folio reads Interactive Brokers statements in English. Choose English as the language in Client Portal and download it again as CSV.")
+        }
+        if let history = sections["Transaction History"] { return readHistory(history, sections) }
 
-        let sections = split(rows)
         var statement = ParsedStatement(source: .interactiveBrokers, cashPolicy: .followsTransactions)
         let known = instruments(sections["Financial Instrument Information"] ?? [])
         statement.currency = fields(sections["Account Information"] ?? [])["Base Currency"]
@@ -51,7 +61,9 @@ struct InteractiveBrokersParser: StatementParser {
         for (index, row) in rows.enumerated() where row.count > 2 {
             let cells = Array(row.dropFirst(2))
             switch row[1] {
-            case "Header": sections[row[0], default: []].append(Section(header: cells, rows: []))
+            case "Header":
+                let titles = cells.map { $0.trimmingCharacters(in: .whitespaces) }
+                sections[row[0], default: []].append(Section(header: titles, rows: []))
             case "Data":
                 guard let last = sections[row[0]]?.indices.last else { continue }
                 sections[row[0]]?[last].rows.append(Table.Row(number: index + 1, cells: cells))
@@ -71,6 +83,101 @@ struct InteractiveBrokersParser: StatementParser {
         statement.periodStart = ends.first.flatMap { StatementDate.parse($0) }.map { Day($0.date).start }
         statement.periodEnd = ends.last.flatMap { StatementDate.parse($0) }.map { Day($0.date).start.addingTimeInterval(86_399) }
     }
+
+    // MARK: Transaction History
+
+    /// Client Portal's plain list of everything that happened. Prices can be in another currency,
+    /// but every amount is in the base currency of the account.
+    private func readHistory(_ history: [Section], _ sections: [String: [Section]]) -> ParsedStatement {
+        var statement = ParsedStatement(source: .interactiveBrokers, cashPolicy: .followsTransactions)
+        let summary = fields(sections["Summary"] ?? [])
+        statement.currency = summary["Base Currency"]
+        readPeriod(fields(sections["Statement"] ?? [])["Period"], into: &statement)
+        if let end = statement.periodEnd, let cash = LooseNumber.parse(summary["Ending Cash"] ?? "", mark: .point) {
+            statement.balances.append(.init(date: end, amount: cash, currency: statement.currency))
+        }
+
+        for section in history {
+            let date = section.column("Date")
+            let description = section.column("Description")
+            let type = section.column("Transaction Type")
+            let symbol = section.column("Symbol")
+            let quantity = section.column("Quantity")
+            let price = section.column("Price")
+            let priceCurrency = section.column("Price Currency")
+            let gross = section.column("Gross Amount")
+            let commission = section.column("Commission")
+            let net = section.column("Net Amount")
+            // Only the lines about dividends name the ISIN.
+            let isins = section.rows.reduce(into: [String: String]()) { isins, row in
+                if let named = Self.named(in: row[description]), let isin = named.isin { isins[row[symbol]] = isin }
+            }
+
+            for row in section.rows {
+                guard let when = StatementDate.parse(row[date]), let value = LooseNumber.parse(row[net], mark: .point) else {
+                    statement.skip(row.number, row[description], "Incomplete row")
+                    continue
+                }
+                var entry = ParsedStatement.Entry(kind: .interest, date: when.date, hasTime: when.hasTime)
+                entry.row = row.number
+                entry.amount = value
+                entry.note = row[description]
+                let instrument: ParsedStatement.InstrumentRef? = row[symbol].contains(where: \.isLetter)
+                    ? .init(symbol: row[symbol], isin: isins[row[symbol]]) : nil
+
+                switch row[type] {
+                case "Buy", "Sell":
+                    guard let units = LooseNumber.parse(row[quantity], mark: .point), units != 0,
+                        let paid = LooseNumber.parse(row[gross], mark: .point), var instrument
+                    else {
+                        statement.skip(row.number, row[description], "Incomplete trade")
+                        continue
+                    }
+                    entry.kind = row[type] == "Buy" ? .buy : .sell
+                    entry.quantity = units.magnitudeValue
+                    entry.amount = paid.magnitudeValue
+                    entry.fee = LooseNumber.parse(row[commission], mark: .point)?.magnitudeValue ?? 0
+                    entry.note = ""
+                    instrument.name = row[description].capitalizedIfShouting
+                    instrument.assetClass = Parsing.assetClass(fromName: row[description])
+                    if let cost = LooseNumber.parse(row[price], mark: .point) {
+                        // Older files do not say what currency the price is in.
+                        let isBase = (cost * units.magnitudeValue - paid.magnitudeValue).magnitudeValue <= paid.magnitudeValue / 100
+                        let currency = row[priceCurrency].isEmpty ? (isBase ? statement.currency : nil) : row[priceCurrency].uppercased()
+                        entry.price = currency == nil ? nil : cost
+                        entry.priceCurrency = currency
+                        instrument.currency = currency
+                    }
+                    entry.instrument = instrument
+                case "Dividend", "Payment in Lieu":
+                    (entry.kind, entry.instrument, entry.note) = (.dividend, instrument, "")
+                case let type where type.hasSuffix("Tax Withholding"):
+                    (entry.kind, entry.amount, entry.instrument) = (.tax, -value, instrument)
+                case let type where type.contains("Interest"):
+                    break
+                case let type where type.contains("Fee") || type.contains("Tax") || type.contains("Commission"):
+                    (entry.kind, entry.amount) = (.fee, -value)
+                case "Deposit", "Withdrawal", "Adjustment", "Forex Trade Component", "Cash Transfer", "Electronic Fund Transfer":
+                    // Changes in the value of foreign money appear here too, because the list only knows the base currency.
+                    (entry.kind, entry.amount) = (value > 0 ? .deposit : .withdrawal, value.magnitudeValue)
+                default:
+                    statement.skip(row.number, "\(row[type]) \(row[description])", "Type not known")
+                    continue
+                }
+                if entry.amount != 0 { statement.entries.append(entry) }
+            }
+        }
+        return statement
+    }
+
+    /// "AAPL(US0378331005) Cash Dividend USD 0.25 per Share" names a share by its ticker and ISIN.
+    /// Tickers can have a class: "BRK B(US0846707026)".
+    private static func named(in text: String) -> (symbol: String, isin: String?)? {
+        guard let match = text.firstMatch(of: /^([^\s(]+(?: [A-Z]{1,3})?) ?\(([A-Z0-9]+)\)/) else { return nil }
+        return (String(match.1), Parsing.looksLikeISIN(String(match.2)) ? String(match.2) : nil)
+    }
+
+    // MARK: Activity Statement
 
     private func instruments(_ sections: [Section]) -> [String: ParsedStatement.InstrumentRef] {
         var result: [String: ParsedStatement.InstrumentRef] = [:]
@@ -144,7 +251,7 @@ struct InteractiveBrokersParser: StatementParser {
             entry.quantity = units.magnitudeValue
             entry.price = LooseNumber.parse(row[price], mark: .point)
             entry.priceCurrency = code
-            entry.amount = cash.magnitudeValue
+            entry.amount = cash == 0 ? (entry.price ?? 0) * units.magnitudeValue : cash.magnitudeValue
             entry.fee = fee
             entry.currency = code
             statement.entries.append(entry)
@@ -201,10 +308,9 @@ struct InteractiveBrokersParser: StatementParser {
                     entry.amount = -value
                 default: break
                 }
-                // "AAPL(US0378331005) Cash Dividend USD 0.25 per Share (Ordinary Dividend)"
-                if let match = row[description].firstMatch(of: /^([^\s(]+) ?\(([A-Z0-9]+)\)/) {
-                    var ref = known[String(match.1)] ?? .init(symbol: String(match.1))
-                    if Parsing.looksLikeISIN(String(match.2)) { ref.isin = String(match.2) }
+                if let named = Self.named(in: row[description]) {
+                    var ref = known[named.symbol] ?? .init(symbol: named.symbol)
+                    ref.isin = named.isin ?? ref.isin
                     ref.currency = ref.currency ?? entry.currency
                     entry.instrument = ref
                 } else {
@@ -228,13 +334,13 @@ struct InteractiveBrokersParser: StatementParser {
                     units != 0
                 else { continue }
                 let text = row[description]
-                guard let match = text.firstMatch(of: /^([^\s(]+) ?\(([A-Z0-9]+)\)/) else {
+                guard let named = Self.named(in: text) else {
                     statement.skip(row.number, text, "Corporate action not understood")
                     continue
                 }
                 // The shares concerned are named again in the last brackets.
-                let affected = text.matches(of: /\(([^\s,()]+), [^()]*?, ([A-Z0-9]{9,12})\)/).last
-                let symbol = affected.map { String($0.1) } ?? String(match.1)
+                let affected = text.matches(of: /\(([^,()]+), [^()]*?, ([A-Z0-9]{9,12})\)/).last
+                let symbol = affected.map { String($0.1) } ?? named.symbol
                 var ref = known[symbol] ?? .init(symbol: symbol, currency: row[currency].uppercased())
                 ref.currency = ref.currency ?? row[currency].uppercased()
 
@@ -360,9 +466,8 @@ struct InteractiveBrokersParser: StatementParser {
             entry.amount = value
             entry.instrument = flexInstrument(row, table)
             // "VT(US9220427424) CASH DIVIDEND USD 0.6504 PER SHARE"
-            if entry.instrument?.symbol.isEmpty ?? false,
-                let match = row[table.column("description")].firstMatch(of: /^([^\s(]+) ?\(/) {
-                entry.instrument?.symbol = String(match.1)
+            if entry.instrument?.symbol.isEmpty ?? false, let named = Self.named(in: row[table.column("description")]) {
+                entry.instrument?.symbol = named.symbol
             }
             switch type {
             case _ where type.contains("dividend"): break

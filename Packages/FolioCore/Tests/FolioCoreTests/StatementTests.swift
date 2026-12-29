@@ -121,6 +121,33 @@ import Testing
         #expect(statement.holdings == ["Flexible EUR": 150])
         #expect(statement.entries[0].instrument?.isin == "IE000AZVL3K0")
     }
+
+    /// Returns that go back into the fund have a row for the return, one for where it went and one for the purchase.
+    @Test func flexibleFundsWithReinvestedReturns() throws {
+        let statement = try parse("""
+            Date,Description,"Value, EUR",Price per share,Quantity of shares
+            "03.03.2025, 09:00:00",BUY EUR Class R IE000AZVL3K0,"1.600,00",1.00,"1.600"
+            "04.03.2025, 02:00:00",Return PAID EUR Class R IE000AZVL3K0,"0,12",,
+            "04.03.2025, 02:00:01",Service Fee Charged EUR Class R IE000AZVL3K0,"-0,02",,
+            "04.03.2025, 02:00:02",Return Reinvested Class R EUR IE000AZVL3K0,"-0,10",,
+            "04.03.2025, 02:00:03",BUY EUR Class R IE000AZVL3K0,"0,10",1.00,"0,10"
+            "05.03.2025, 02:00:00",Return WITHDRAWN EUR Class R IE000AZVL3K0,"-0,11",,
+            """)
+        #expect(statement.kinds == [.buy, .dividend, .fee, .buy])
+        #expect(statement.holdings == ["Flexible EUR": d("1600.1")])
+        #expect(statement.entries.map(\.amount) == [1600, d("0.12"), d("0.02"), d("0.1")])
+        #expect(statement.entries.first?.date == at(2025, 3, 3, 9))
+        #expect(statement.skipped.isEmpty)
+    }
+
+    @Test func flexibleFundsInDollars() throws {
+        let statement = try parse("""
+            Date,Description,"Value, USD","Value, EUR",FX Rate,Price per share,Quantity of shares
+            "Mar 1, 2025, 9:00:00 AM",BUY USD Class R IE000H9J0QX4,200.00,185.00,1.0811,1.00,200.00
+            """)
+        #expect(statement.entries.map(\.amount) == [200])
+        #expect(statement.entries.first?.currency == "USD")
+    }
 }
 
 @Suite struct Trading212Tests {
@@ -151,6 +178,70 @@ import Testing
         // 1000 − 273.41 + 110.63 + 1.43 + 0.55 − 92 − 12
         #expect(statement.cash("EUR") == d("735.20"))
         #expect(statement.cash("USD") == 100)
+    }
+
+    /// The layout since 2024: times in UTC, more kinds of rows, and splits as the position before and after.
+    @Test func newerHistory() throws {
+        let statement = try parse("""
+            Action,Time (UTC),ISIN,Ticker,Name,Notes,ID,No. of shares,Price / share,Currency (Price / share),Exchange rate,Result,Currency (Result),Total,Currency (Total),Stamp duty (EUR),Transaction fee,Currency (Transaction fee)
+            Limit buy,2025-01-03T09:00:00.123+00:00,US0000000101,AAA,"Alpha",,EOF11110001,10,5.00,USD,1.10,,,45.95,"EUR",0.20,0.30,"EUR"
+            Card credit,2025-01-04T09:00:00.000+00:00,,,,"Shop",c1,,,,,,,3.00,"EUR",,,
+            Custom stock distribution,2025-01-05T09:00:00.000+00:00,US0000000119,BBB,"Beta",,EOF11110002,2,,,,,,0.00,"EUR",,,
+            Spin off,2025-01-06T09:00:00.000+00:00,US0000000127,CCC,"Gamma",,EOF11110003,1,,,,,,0.00,"EUR",,,
+            Stock split open,2025-02-03T07:00:00.009+00:00,US0000000101,AAA,"Alpha",,EOF11110005,5,10.00,USD,,0.00,"EUR",45.00,"EUR",,,
+            Stock split close,2025-02-03T07:00:00.750+00:00,US0000000101,AAA,"Alpha",,EOF11110004,10,5.00,USD,,0.00,"EUR",45.00,"EUR",,,
+            Stock split close,2025-03-03T07:00:00.000+00:00,US0000000119,BBB,"Beta",,EOF11110006,2,20.00,USD,,0.00,"EUR",36.00,"EUR",,,
+            Stock split open,2025-03-03T07:00:01.000+00:00,US0000000135,BBB,"Beta",,EOF11110007,1,40.00,USD,,0.00,"EUR",36.00,"EUR",,,
+            Stock split close,2025-04-01T07:00:00.000+00:00,US0000000127,CCC,"Gamma",,EOF11110008,1,20.00,USD,,0.00,"EUR",18.00,"EUR",,,
+            """)
+        #expect(statement.kinds == [.buy, .deposit, .transferIn, .transferIn, .split, .sell, .buy])
+        #expect(statement.holdings == ["AAA": 5, "BBB": 1, "CCC": 1])
+        let purchase = statement.entries[0]
+        #expect(purchase.date.timeIntervalSince(at(2025, 1, 3, 9)) < 1)
+        #expect(purchase.fee == d("0.5"))
+        #expect(purchase.amount == d("45.45"))
+        // A new number means other shares, taken over at the same value.
+        #expect(statement.entries.suffix(2).map(\.instrument?.isin) == ["US0000000119", "US0000000135"])
+        #expect(statement.entries.suffix(2).map(\.amount) == [36, 36])
+        #expect(statement.skipped.map(\.reason) == ["Only one half of the split is in this file"])
+    }
+
+    @Test func historyOfCashAlone() throws {
+        let statement = try parse("""
+            Action,Time,Notes,ID,Total,Currency (Total)
+            Deposit,2025-01-02 08:00:00,"Bank Transfer",a1,1000.00,"EUR"
+            Spending cashback,2025-01-03 08:00:00,,a2,0.50,"EUR"
+            Card debit,2025-01-04 08:00:00,"Shop",a3,-20.00,"EUR"
+            """)
+        #expect(statement.source == .trading212)
+        #expect(statement.kinds == [.deposit, .deposit, .withdrawal])
+        #expect(statement.cash("EUR") == d("980.5"))
+    }
+
+    @Test func activityStatementWithTaxesAndCash() throws {
+        let statement = try parsePDF("""
+            Trading 212 Invest Trading 212 CFD
+            Aktivitätsauszug
+            Erstellt am 8. Januar 2026, über von 06.01.2026 22:00 (UTC) bis 07.01.2026 21:59 (UTC).
+            Invest-Konto - ausgeführte Aufträge
+            2026-01-07 09:04:56 VWCE IE00BK5BQT80 EUR 44501427002 Verkaufen 0.25 148.00 37.00 Market OTC Reguläre Zeiten 1 EUR - - 0.22 37.00 -0.06
+            Invest-Konto - Barmittelübersicht
+            EUR barmittel 12.5 12.5
+            USD barmittel 3 2.6
+            Invest-Konto - Transaktionen und Dividenden
+            2026-01-07 01:32:07 Kartenkauf EUR -57.35 - - -57.35
+            2026-01-07 02:10:10 Verzinsung von Geld EUR 1.79 -0.47 €-0.47 1.32
+            KO US1912161007 USD US 10 2026-01-07 0.51 5.10 15% 0.77 1.17 EUR 3.70
+            CFD-Konto - Barmittelübersicht
+            EUR barmittel 0
+            """)
+        #expect(statement.kinds == [.interest, .sell, .dividend] || statement.kinds == [.interest, .dividend, .sell])
+        #expect(try statement.first(.interest).amount == d("1.79"))
+        #expect(try statement.first(.interest).tax == d("0.47"))
+        #expect(try statement.first(.sell).tax == d("0.06"))
+        #expect(try statement.first(.dividend).amount == d("3.7"))
+        #expect(statement.balances.count == 2)
+        #expect(statement.balances.first { $0.currency == "EUR" }?.amount == d("12.5"))
     }
 
     @Test func activityStatementPDF() throws {
@@ -280,8 +371,62 @@ import Testing
         #expect(trades.entries[1].externalID == "78")
     }
 
-    @Test func pdfGetsAdvice() {
+    @Test func transactionHistory() throws {
+        let statement = try parse("""
+            Statement,Header,Field Name,Field Value
+            Statement,Data,Title,Transaction History
+            Statement,Data,Period,"January 1, 2025 - December 31, 2025"
+            Summary,Header,Field Name,Field Value
+            Summary,Data,Base Currency,EUR
+            Summary,Data,Starting Cash,0.0
+            Summary,Data,Ending Cash,123.45
+            Transaction History,Header,Date,Account,Description,Transaction Type,Symbol,Quantity,Price,Price Currency,Gross Amount ,Commission,Net Amount
+            Transaction History,Data,2025-12-01,U***1,BRK B(US0846707026) Cash Dividend USD 1.00 per Share,Dividend,BRK B,-,-,-,9.0,-,9.0
+            Transaction History,Data,2025-12-01,U***1,BRK B(US0846707026) Cash Dividend - US Tax,Foreign Tax Withholding,BRK B,-,-,-,-1.35,-,-1.35
+            Transaction History,Data,2025-11-01,U***1,FX Translations P&L,Adjustment,-,-,-,-,-0.4,-,-0.4
+            Transaction History,Data,2025-10-01,U***1,Net Amount in Base from Forex Trade: 0.8 EUR.USD,Forex Trade Component,EUR.USD,0.8,1.17,USD,2.5E-4,-,2.5E-4
+            Transaction History,Data,2025-09-01,U***1,EUR Debit Interest for Aug-2025,Debit Interest,-,-,-,-,-0.7,-,-0.7
+            Transaction History,Data,2025-08-01,U***1,BERKSHIRE HATHAWAY INC-CL B,Sell,BRK B,-1.0,500.0,USD,430.0,-0.9,429.1
+            Transaction History,Data,2025-07-01,U***1,BERKSHIRE HATHAWAY INC-CL B,Buy,BRK B,10.0,480.0,USD,-4100.0,-1.0,-4101.0
+            Transaction History,Data,2025-06-01,U***1,Snapshot Fee,Other Fee,-,-,-,-,-0.01,-,-0.01
+            Transaction History,Data,2025-06-01,U***1,Something new,Novelty,-,-,-,-,1.0,-,1.0
+            Transaction History,Data,2025-05-01,U***1,Electronic Fund Transfer,Deposit,-,-,-,-,5000.0,-,5000.0
+            """)
+        #expect(statement.source == .interactiveBrokers)
+        #expect(statement.currency == "EUR")
+        #expect(statement.kinds == [.deposit, .fee, .buy, .sell, .interest, .deposit, .withdrawal, .dividend, .tax])
+        #expect(statement.holdings == ["BRK B": 9])
+        let purchase = try statement.first(.buy)
+        #expect(purchase.instrument?.isin == "US0846707026")
+        #expect(purchase.instrument?.currency == "USD")
+        #expect(purchase.price == 480)
+        #expect(purchase.amount == 4100)
+        #expect(purchase.fee == 1)
+        #expect(statement.balances.map(\.amount) == [d("123.45")])
+        #expect(statement.skipped.map(\.reason) == ["Type not known"])
+    }
+
+    @Test func statementWithTradesAlone() throws {
+        let statement = try parse("""
+            Trades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Exchange,Quantity,T. Price,Proceeds,Comm/Fee,Basis,Realized P/L,Code
+            Trades,Data,Order,Stocks,USD,MSFT,"2025-02-03, 10:30:00",-,10,400,-4000,-1,4001,0,O
+            Trades,Data,Trade,Stocks,USD,MSFT,"2025-02-03, 10:30:00",IBKRATS,10,400,-4000,-1,4001,0,O
+            Trades,Data,ClosedLot,Stocks,USD,MSFT,2024-02-03,,10,400,,,4001,0,LT
+            """)
+        #expect(statement.source == .interactiveBrokers)
+        #expect(statement.holdings == ["MSFT": 10])
+    }
+
+    @Test func otherLanguagesAndPDFGetAdvice() {
         #expect(throws: ImportError.self) { try parsePDF("Interactive Brokers Ireland Limited\nActivity Statement\nJanuary 2025") }
+        #expect(throws: ImportError.self) {
+            try parse("""
+                Statement,Header,Field Name,Field Value
+                Statement,Data,Title,Umsatzübersicht
+                Transaktionen,Header,DataDiscriminator,Vermögenswertkategorie,Währung,Symbol,Datum/Zeit,Menge
+                Transaktionen,Data,Order,Aktien,USD,MSFT,"2025-02-03, 10:30:00",10
+                """)
+        }
     }
 }
 
@@ -352,6 +497,18 @@ import Testing
         #expect(statement.entries[1].instrument?.name == "iShares Core MSCI World UCITS ETF")
         #expect(statement.entries[1].instrument?.assetClass == .etf)
         #expect(statement.skipped.map(\.reason) == ["Options and futures are not supported"])
+    }
+
+    /// A split is a sale and a purchase at the same moment for the same money, which is not a gain.
+    @Test func splitsAreNotTrades() throws {
+        let statement = try parsePDF("""
+            DEGIRO Bank
+            01-06-2020 09:00 APPLE INC US0378331005 NDQ XNAS 4 300,00 USD -1.200,00 USD -1.080,00 EUR 1,1111 -0,50 EUR -1.080,50 EUR
+            31-08-2020 00:00 APPLE INC US0378331005 NDQ XNAS -4 499,20 USD 1.996,80 USD 1.682,31 EUR 1,1869 0,00 EUR 1.682,31 EUR
+            31-08-2020 00:00 APPLE INC US0378331005 NDQ XNAS 16 124,80 USD -1.996,80 USD -1.682,31 EUR 1,1869 0,00 EUR -1.682,31 EUR
+            """)
+        #expect(statement.kinds == [.buy, .split])
+        #expect(statement.holdings == ["US0378331005": 16])
     }
 
     @Test func transactionsPDFWithSwissNumbers() throws {
@@ -463,6 +620,33 @@ import Testing
         #expect(statement.skipped.isEmpty)
     }
 
+    @Test func binanceHistoryWithRarerRows() throws {
+        let statement = try parse("""
+            User_ID,UTC_Time,Account,Operation,Coin,Change,Remark
+            1,2025-01-01 09:00:00,Spot,Buy Crypto With Fiat,ETH,2,
+            1,2025-01-02 09:00:00,Spot,ETH 2.0 Staking,ETH,-1,
+            1,2025-01-02 09:00:00,Spot,ETH 2.0 Staking,BETH,1,
+            1,2025-01-03 09:00:00,Spot,ETH 2.0 Staking Rewards,BETH,0.001,
+            1,2025-01-04 09:00:00,Spot,Transaction Sold,ETH,-0.5,
+            1,2025-01-04 09:00:01,Spot,Transaction Revenue,USDT,1500,
+            1,2025-01-04 09:00:01,Spot,Transaction Fee,BNB,-0.001,
+            1,2025-01-04 09:00:01,Spot,Transaction Fee,USDT,-1.5,
+            1,2025-01-05 09:00:00,Spot,Transfer Between Spot Account and UM Futures Account,USDT,-100,
+            1,2025-01-05 09:00:00,USD-MFutures,Transfer Between Spot Account and UM Futures Account,USDT,100,
+            1,2025-01-05 10:00:00,USD-MFutures,Funding Fee,USDT,-0.2,
+            1,2025-01-06 09:00:00,Spot,transfer_out,USDT,-50,
+            1,2025-01-07 09:00:00,Spot,Token Swap - Distribution,NEWC,5,
+            1,2025-01-08 09:00:00,Spot,Flexible Loan - Borrow,USDT,200,
+            """)
+        #expect(statement.holdings == ["ETH": d("0.5"), "BETH": d("1.001"), "BNB": d("-0.001"), "NEWC": 5])
+        #expect(statement.kinds == [.transferIn, .sell, .buy, .reward, .sell, .fee, .transferIn])
+        let sale = statement.entries[4]
+        #expect(sale.amount == 1500)
+        #expect(sale.fee == d("1.5"))
+        #expect(statement.cash("USDT") == d("1498.5"))
+        #expect(statement.skipped.map(\.reason) == ["Margin and futures are not supported", "Loans are not supported"])
+    }
+
     @Test func binanceConversions() throws {
         let statement = try parse("""
             Date,Wallet,Pair,Type,Sell,Buy,Price,Inverse Price,Date Updated,Status
@@ -502,9 +686,11 @@ import Testing
             "L5","R4","2025-01-04 09:00:00","earn","reward","currency","ETH2.S","earn / bonded",0.0100,0.0010,0.0090
             "L6","R5","2025-01-05 09:00:00","earn","autoallocation","currency","XXBT","spot / main",-0.0010,0,0.0023
             "L7","R6","2025-01-06 09:00:00","withdrawal","","currency","XXBT","spot / main",-0.0010,0.0001,0.0012
+            "L8","R7","2025-01-07 09:00:00","earn","","currency","XXBT","earn / flexible",0.0010,0,0.0010
+            "L9","R8","2025-01-08 09:00:00","transfer","delistingconversion","currency","NEWC","spot / main",3,0,3
             """)
         #expect(statement.source == .kraken)
-        #expect(statement.holdings == ["BTC": d("0.0022"), "DOT": d("0.5"), "ETH": d("0.009")])
+        #expect(statement.holdings == ["BTC": d("0.0022"), "DOT": d("0.5"), "ETH": d("0.009"), "NEWC": 3])
         #expect(statement.cash("EUR") == d("199.22"))
         #expect(statement.skipped.isEmpty)
     }

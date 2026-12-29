@@ -129,7 +129,8 @@ public struct MarketClient: Sendable {
         if let guess = instrument.quoteSymbol { symbols.append(guess) }
         if let isin = instrument.isin { symbols += try await search(isin).map(\.quoteSymbol) }
         if !instrument.symbol.isEmpty {
-            let plain = instrument.symbol.replacingOccurrences(of: ".", with: "-")
+            // Classes of shares are written "BRK.B" or "BRK B" by brokers and "BRK-B" by the feed.
+            let plain = String(instrument.symbol.map { $0 == "." || $0 == " " ? "-" : $0 })
             if instrument.currency == "USD" { symbols.append(plain) }
             let found = try await search(instrument.symbol).map(\.quoteSymbol)
             let exact = found.filter { $0 == plain || $0.hasPrefix(plain + ".") }

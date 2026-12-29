@@ -6,7 +6,28 @@ import Foundation
 /// always the same, so columns are found by their place after the ISIN.
 struct DegiroTransactionsParser: StatementParser {
     func parse(_ document: StatementDocument) throws -> ParsedStatement? {
-        document.format == .pdf ? parsePDF(document.lines) : parseTable(document)
+        guard var statement = document.format == .pdf ? parsePDF(document.lines) : parseTable(document) else { return nil }
+        statement.entries = joiningSplits(statement.entries)
+        return statement
+    }
+
+    /// Degiro books a split as a sale of every old share and a purchase of the new ones, at the same moment and for the
+    /// same money. Taken as they are, they would add a gain that nobody made.
+    private func joiningSplits(_ entries: [ParsedStatement.Entry]) -> [ParsedStatement.Entry] {
+        struct Moment: Hashable { var date: Date; var isin: String? }
+        var result = entries
+        for (_, pair) in Dictionary(grouping: entries.indices, by: { Moment(date: entries[$0].date, isin: entries[$0].instrument?.isin) }) where pair.count == 2 {
+            guard let out = pair.first(where: { entries[$0].kind == .sell }), let back = pair.first(where: { entries[$0].kind == .buy }),
+                let value = entries[out].amount, value > 0, entries[out].fee == 0, entries[back].fee == 0,
+                let cost = entries[back].amount, (cost - value).magnitudeValue <= value / 1000, entries[out].quantity != entries[back].quantity
+            else { continue }
+            result[back].kind = .split
+            result[back].quantity = entries[back].quantity - entries[out].quantity
+            result[back].amount = nil
+            result[back].price = nil
+            result[out].quantity = 0
+        }
+        return result.filter { $0.quantity != 0 }
     }
 
     private func parseTable(_ document: StatementDocument) -> ParsedStatement? {

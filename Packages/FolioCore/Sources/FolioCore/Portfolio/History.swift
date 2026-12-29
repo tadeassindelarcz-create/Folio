@@ -131,8 +131,14 @@ public struct MissingSplit: Identifiable, Hashable, Sendable {
             for split in history.splits where split.ratio != 1 {
                 let accounts = Set(transactions.map(\.accountID)).filter { account in
                     let own = transactions.filter { $0.accountID == account }
-                    let isRecorded = own.contains { $0.kind == .split && abs(Day($0.date).distance(to: split.day)) <= 20 }
-                    return !isRecorded && units(own, before: split.day) > 0
+                    let held = units(own, before: split.day)
+                    guard held > 0, !isAdjusted(own, for: split, history) else { return false }
+                    return !own.contains { transaction in
+                        let distance = abs(Day(transaction.date).distance(to: split.day))
+                        // Some brokers swap the old shares for new ones under another number.
+                        let isExchange = transaction.kind == .sell || transaction.kind == .transferOut
+                        return transaction.kind == .split && distance <= 20 || isExchange && distance <= 1 && transaction.quantity == held
+                    }
                 }
                 guard !accounts.isEmpty else { continue }
                 result.append(
@@ -142,6 +148,17 @@ public struct MissingSplit: Identifiable, Hashable, Sendable {
             }
         }
         return result.sorted { $0.day < $1.day }
+    }
+
+    /// Some statements list old trades on today's scale. Their prices are then close to the ones of the feed,
+    /// which divides everything before a split by its ratio.
+    private static func isAdjusted(_ transactions: [Transaction], for split: PriceHistory.Split, _ history: PriceHistory) -> Bool {
+        let trades = transactions.filter { ($0.kind == .buy || $0.kind == .sell) && Day($0.date) < split.day && $0.priceCurrency == history.currency }
+        guard let trade = trades.max(by: { $0.date < $1.date }), let price = trade.price?.doubleValue, price > 0,
+            let close = history.closes.value(onOrBefore: Day(trade.date)), close > 0
+        else { return false }
+        let factor = history.splitFactor(after: Day(trade.date))
+        return abs(log(price / close)) < abs(log(price / (close * factor)))
     }
 
     private static func units(_ transactions: [Transaction], before day: Day) -> Decimal {

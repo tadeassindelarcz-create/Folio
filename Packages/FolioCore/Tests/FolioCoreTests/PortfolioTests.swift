@@ -398,6 +398,31 @@ func close(_ a: Double?, _ b: Double, within tolerance: Double = 0.000_001) -> B
         #expect(world.history(days: 5).map(\.investments) == [2000, 2000, 2000, 2000, 2000])
     }
 
+    @Test func splitsThatTheStatementAlreadyCountsAreNotOffered() {
+        func missing(_ change: (inout World) -> Void) -> Int {
+            var world = World()
+            world.prices.histories["FUND.DE"] = PriceHistory(
+                currency: "EUR", closes: DaySeries((0..<9).map { (World.start.advanced(by: $0), 100.0) }),
+                splits: [.init(day: World.start.advanced(by: 5), ratio: 10)], fetched: Date())
+            change(&world)
+            return MissingSplit.find(in: world.library, prices: world.prices).count
+        }
+        func purchase(_ world: inout World, units: Decimal, price: Decimal) {
+            world.add(.buy, world.fund, day: 1, "0", amount: "2000")
+            world.library.transactions[0].quantity = units
+            world.library.transactions[0].price = price
+            world.library.transactions[0].priceCurrency = "EUR"
+        }
+        #expect(missing { purchase(&$0, units: 2, price: 1000) } == 1)
+        // Some statements list old trades in today's units.
+        #expect(missing { purchase(&$0, units: 20, price: 100) } == 0)
+        // Others swap the old shares for new ones.
+        #expect(missing {
+            purchase(&$0, units: 2, price: 1000)
+            $0.add(.sell, $0.fund, day: 5, "2", amount: "2000")
+        } == 0)
+    }
+
     @Test func splitsBeforeTheFirstPurchaseDoNotMatter() {
         var world = World()
         world.prices.histories["FUND.DE"] = PriceHistory(

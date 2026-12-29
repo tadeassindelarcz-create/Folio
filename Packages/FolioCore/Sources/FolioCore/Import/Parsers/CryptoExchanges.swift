@@ -201,18 +201,59 @@ struct BinanceParser: StatementParser {
         return statement
     }
 
+    /// What one row of the transaction history is about.
+    private enum Operation {
+        case trade, fee, reward, movement
+        /// Coins that move between the user's own Binance wallets.
+        case ownWallets
+        case loan, unknown
+
+        init(_ name: String) {
+            func has(_ words: String...) -> Bool { words.contains(where: name.contains) }
+            func starts(_ words: String...) -> Bool { words.contains(where: name.hasPrefix) }
+
+            if has("loan", "borrow", "repayment") {
+                self = .loan
+            } else if name == "fee" || name == "transaction fee" || name == "bnb fee deduction" {
+                self = .fee
+            } else if ["buy", "sell", "eth 2.0 staking", "leverage token redemption", "liquid swap sell"].contains(name)
+                || starts("transaction ", "large otc trading", "binance convert", "buy crypto", "token swap - rede", "auto-invest transaction")
+                || has("assets exchange", "auto-conversion", "conversion transfer", "swap farming transaction") {
+                self = .trade
+            } else if starts("transfer_") || name == "transfer" || name == "launchpad subscribe"
+                || has("transfer between", "collateral transfer", "subscription", "redemption", "purchase", "liquid swap add", "liquidity farming") {
+                self = .ownWallets
+            } else if ["token swap - distribution", "asset recovery", "leveraged coin consolidation", "send", "receive", "crypto box"].contains(name)
+                || has("deposit", "withdraw", "fiat", "p2p", "card spending") {
+                self = .movement
+            } else if name == "asset - transfer"
+                || has("interest", "reward", "airdrop", "distribution", "cashback", "commission", "referral", "voucher", "launchpool", "mining") {
+                self = .reward
+            } else {
+                self = .unknown
+            }
+        }
+    }
+
+    /// Everything that was traded at one moment.
+    private struct Exchange {
+        var date: StatementDate.Value
+        var row: Int
+        var changes: [String: Decimal] = [:]
+        var fees: [String: Decimal] = [:]
+
+        /// The coins that came in, or those that went out.
+        func side(_ sign: Decimal) -> [(coin: String, amount: Decimal)] {
+            changes.filter { $0.value * sign > 0 }.map { (coin: $0.key, amount: $0.value * sign) }.sorted { $0.coin < $1.coin }
+        }
+        var isOneSided: Bool { side(1).isEmpty != side(-1).isEmpty }
+    }
+
     /// The transaction history lists every change to every coin, so a trade is spread over several
     /// rows that share a time. They are added up and matched again here.
     private func readHistory(_ table: Table) -> ParsedStatement {
         var statement = ParsedStatement(source: .binance, cashPolicy: .followsTransactions)
-        struct Group {
-            var date: StatementDate.Value
-            var row: Int
-            var changes: [String: Decimal] = [:]
-            var fees: [String: Decimal] = [:]
-        }
-        var groups: [String: Group] = [:]
-        var order: [String] = []
+        var exchanges: [Date: Exchange] = [:]
 
         for row in table.rows {
             let time = row[table.column("utc time", "time")]
@@ -221,54 +262,60 @@ struct BinanceParser: StatementParser {
             guard let when = StatementDate.parse(time), let change = LooseNumber.parse(row[table.column("change")], mark: .point),
                 change != 0
             else { continue }
+            let kind = Operation(operation)
+            if kind == .ownWallets { continue }
             let account = row[table.column("account")].lowercased()
             if account.contains("futures") || account.contains("margin") {
                 statement.skip(row.number, "\(coin) \(operation)", "Margin and futures are not supported")
                 continue
             }
 
-            switch operation {
-            case "buy", "sell", "fee", "transaction related", "large otc trading", "binance convert", "buy crypto with card",
-                _ where operation.hasPrefix("transaction ") || operation.contains("assets exchange") || operation == "bnb fee deduction":
-                if groups[time] == nil {
-                    groups[time] = Group(date: when, row: row.number)
-                    order.append(time)
-                }
-                if operation.contains("fee") { groups[time]!.fees[coin, default: 0] -= change }
-                else { groups[time]!.changes[coin, default: 0] += change }
-            case _ where operation.contains("transfer between") || operation.contains("subscription")
-                || operation.contains("redemption") || operation.contains("purchase"):
-                continue  // Coins that move between the user's own Binance wallets.
-            case _ where operation.contains("interest") || operation.contains("reward") || operation.contains("airdrop")
-                || operation.contains("distribution") || operation.contains("cashback") || operation.contains("commission")
-                || operation.contains("referral") || operation.contains("voucher") || operation.contains("launchpool"):
-                statement.entries.append(CoinTrade.movement(coin, change, reward: true, date: when, row: row.number))
-            case _ where operation.contains("deposit") || operation.contains("withdraw") || operation.contains("fiat")
-                || operation.contains("p2p") || operation == "send" || operation == "receive" || operation.contains("card spending")
-                || operation == "crypto box":
-                statement.entries.append(CoinTrade.movement(coin, change, reward: false, date: when, row: row.number))
-            default:
-                statement.skip(row.number, "\(coin) \(operation)", "Type not known")
+            switch kind {
+            case .trade: exchanges[when.date, default: Exchange(date: when, row: row.number)].changes[coin, default: 0] += change
+            case .fee: exchanges[when.date, default: Exchange(date: when, row: row.number)].fees[coin, default: 0] -= change
+            case .reward, .movement:
+                statement.entries.append(CoinTrade.movement(coin, change, reward: kind == .reward, date: when, row: row.number))
+            case .loan: statement.skip(row.number, "\(coin) \(operation)", "Loans are not supported")
+            case .unknown, .ownWallets: statement.skip(row.number, "\(coin) \(operation)", "Type not known")
             }
         }
 
-        for time in order {
-            guard let group = groups[time] else { continue }
-            let gained = group.changes.filter { $0.value > 0 }.map { (coin: $0.key, amount: $0.value) }
-            let given = group.changes.filter { $0.value < 0 }.map { (coin: $0.key, amount: -$0.value) }
-            var fees = group.fees.filter { $0.value > 0 }.map { (coin: $0.key, amount: $0.value) }
+        for var exchange in joined(exchanges.values.sorted { $0.date.date < $1.date.date }) {
+            let gained = exchange.side(1)
+            let given = exchange.side(-1)
             if gained.count == 1, given.count == 1 {
-                let fee = fees.isEmpty ? nil : fees.removeFirst()
+                // One fee can be a part of the trade. Others are paid with coins that have nothing to do with it.
+                let traded = [gained[0].coin, given[0].coin]
+                let own = traded.first { exchange.fees[$0] ?? 0 > 0 }
+                let fee = own.flatMap { coin in exchange.fees.removeValue(forKey: coin).map { (coin: coin, amount: $0) } }
                 statement.entries += CoinTrade.entries(
-                    date: group.date, row: group.row, received: gained[0], paid: given[0], fee: fee, reference: nil)
+                    date: exchange.date, row: exchange.row, received: gained[0], paid: given[0], fee: fee, reference: nil)
             } else {
                 // Several coins at once, such as sweeping small amounts into BNB.
-                for (coin, amount) in gained { statement.entries.append(CoinTrade.movement(coin, amount, reward: false, date: group.date, row: group.row)) }
-                for (coin, amount) in given { statement.entries.append(CoinTrade.movement(coin, -amount, reward: false, date: group.date, row: group.row)) }
+                for (coin, change) in exchange.changes.sorted(by: { $0.key < $1.key }) where change != 0 {
+                    statement.entries.append(CoinTrade.movement(coin, change, reward: false, date: exchange.date, row: exchange.row))
+                }
             }
-            statement.entries += fees.map { CoinTrade.feeInCoins($0, date: group.date, row: group.row) }
+            for (coin, amount) in exchange.fees.sorted(by: { $0.key < $1.key }) where amount > 0 {
+                statement.entries.append(CoinTrade.feeInCoins((coin, amount), date: exchange.date, row: exchange.row))
+            }
         }
         return statement
+    }
+
+    /// The two sides of a trade can be written down one second apart.
+    private func joined(_ exchanges: [Exchange]) -> [Exchange] {
+        var result: [Exchange] = []
+        for exchange in exchanges {
+            if let last = result.last, last.isOneSided, exchange.isOneSided, last.side(1).isEmpty != exchange.side(1).isEmpty,
+                exchange.date.date.timeIntervalSince(last.date.date) <= 1 {
+                result[result.count - 1].changes.merge(exchange.changes) { $0 + $1 }
+                result[result.count - 1].fees.merge(exchange.fees) { $0 + $1 }
+            } else {
+                result.append(exchange)
+            }
+        }
+        return result
     }
 
     private func number(_ text: String, coin: String) -> Decimal? {
@@ -441,14 +488,15 @@ struct KrakenParser: StatementParser {
             case "trade", "spend", "receive", "conversion":
                 if trades[reference] == nil { order.append(reference) }
                 trades[reference, default: []].append(Leg(coin: coin, amount: amount, fee: fee, date: when, row: row.number))
-            case "deposit", "withdrawal", "nfttrade", "adjustment", "credit":
+            case "deposit", "withdrawal", "nfttrade", "adjustment", "credit",
+                "earn" where subtype == "delistingconversion", "transfer" where subtype == "delistingconversion":
                 let change = amount - fee
                 guard change != 0 else { continue }
                 var entry = CoinTrade.movement(coin, change, reward: false, date: when, row: row.number)
                 entry.externalID = row[table.column("txid")]
                 statement.entries.append(entry)
             case "staking", "dividend", "reward", "invite bonus", "airdrop",
-                "earn" where subtype == "reward" || subtype.isEmpty || subtype == "airdrop",
+                "earn" where subtype == "reward" || subtype == "airdrop" || subtype.isEmpty && fee > 0,
                 "transfer" where subtype == "airdrop" || subtype.isEmpty:
                 let change = amount - fee
                 guard change != 0 else { continue }

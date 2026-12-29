@@ -110,9 +110,11 @@ struct RevolutSavingsParser: StatementParser {
             let description = table.column("description")
             let units = table.column("quantity of shares")
             let price = table.column("price per share")
+            // "1.600,00" can stand next to a price of "1.00", so the price says nothing about the other columns.
+            let mark = LooseNumber.detectMark(in: table.samples([value, units]))
 
             for row in table.rows {
-                guard let when = StatementDate.parse(row[date]), let amount = LooseNumber.parseMoney(row[value]) else {
+                guard let when = StatementDate.parse(row[date]), let amount = LooseNumber.parseMoney(row[value], mark: mark) else {
                     statement.skip(row.number, row[description], "Incomplete row")
                     continue
                 }
@@ -128,7 +130,7 @@ struct RevolutSavingsParser: StatementParser {
                     name: "Revolut Flexible Cash Fund \(code ?? "")".trimmingCharacters(in: .whitespaces),
                     isin: isin, currency: code)
 
-                if folded.contains("interest paid") {
+                if folded.hasPrefix("interest paid") || folded.hasPrefix("return paid") {
                     entry.kind = .dividend
                     entry.amount = amount.value
                 } else if folded.contains("fee") {
@@ -137,12 +139,14 @@ struct RevolutSavingsParser: StatementParser {
                 } else if folded.contains("tax") {
                     entry.kind = .tax
                     entry.amount = amount.value.magnitudeValue
-                } else if folded.hasPrefix("buy") || folded.contains("reinvest") || folded.hasPrefix("sell") {
+                } else if folded.hasPrefix("buy") || folded.hasPrefix("sell") {
                     entry.kind = folded.hasPrefix("sell") ? .sell : .buy
                     entry.amount = amount.value.magnitudeValue
-                    entry.quantity = LooseNumber.parse(row[units])?.magnitudeValue ?? amount.value.magnitudeValue
+                    entry.quantity = LooseNumber.parse(row[units], mark: mark)?.magnitudeValue ?? amount.value.magnitudeValue
                     entry.price = LooseNumber.parse(row[price]) ?? 1
                     entry.priceCurrency = code
+                } else if folded.contains("reinvested") || folded.contains("withdrawn") {
+                    continue  // Where the return went. A purchase for it has a row of its own.
                 } else {
                     statement.skip(row.number, text, "Type not known")
                     continue
