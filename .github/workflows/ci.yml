@@ -16,8 +16,32 @@ jobs:
   test:
     name: Build and test
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+
       - name: Test the core library
         run: swift test --package-path Packages/FolioCore
+
+      - name: Build the app
+        if: ${{ !cancelled() }}
+        run: >
+          xcodebuild build-for-testing -quiet -project Folio.xcodeproj -scheme Folio
+          -destination 'platform=macOS' -derivedDataPath build
+
+      # The interface tests use sample data and no network.
+      - name: Test the app
+        run: >
+          xcodebuild test-without-building -project Folio.xcodeproj -scheme Folio
+          -destination 'platform=macOS' -derivedDataPath build -resultBundlePath Results.xcresult
+
+      - name: Collect screenshots
+        if: ${{ !cancelled() }}
+        run: test ! -d Results.xcresult || xcrun xcresulttool export attachments --path Results.xcresult --output-path Screenshots
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots
+          path: Screenshots
+          if-no-files-found: ignore

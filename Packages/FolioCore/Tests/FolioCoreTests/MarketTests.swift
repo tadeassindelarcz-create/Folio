@@ -129,6 +129,15 @@ func yahooMessage(
         #expect(results.map(\.symbol) == ["VWCE", "UNI"])
         #expect(results.map(\.assetClass) == [.etf, .crypto])
         #expect(results[0].exchange == "XETRA")
+
+        let fund = Instrument(results[0])
+        #expect(fund.name == "Vanguard FTSE All-World UCITS ETF")
+        #expect([fund.symbol, fund.currency, fund.quoteSymbol, fund.exchange] == ["VWCE", "EUR", "VWCE.DE", "XETRA"])
+    }
+
+    @Test(arguments: [("AAPL", "USD"), ("BTC-USD", "USD"), ("BRK-B", "USD"), ("ASML.AS", "EUR"), ("VOD.L", "GBP"), ("CEZ.PR", "CZK"), ("X.NOWHERE", "USD")])
+    func guessesTheCurrencyOfAListing(symbol: String, currency: String) {
+        #expect(MarketClient.usualCurrency(of: symbol) == currency)
     }
 }
 

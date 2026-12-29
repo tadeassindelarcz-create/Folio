@@ -140,6 +140,12 @@ public struct MarketClient: Sendable {
         "JPY": [".T"], "HKD": [".HK"], "RON": [".RO"],
     ]
 
+    /// What a listing is most likely priced in, going by its exchange. The price itself has the last word.
+    public static func usualCurrency(of symbol: String) -> String {
+        guard let dot = symbol.lastIndex(of: ".") else { return "USD" }
+        return suffixes.first { $0.value.contains(String(symbol[dot...])) }?.key ?? "USD"
+    }
+
     /// Compares with the close on the day of a trade. Prices in different currencies cannot be compared here.
     private static func costsTheSame(_ listing: Listing, as trade: Transaction) -> Bool {
         guard let paid = trade.price?.doubleValue, paid > 0, (trade.priceCurrency ?? trade.currency) == listing.quote.currency,

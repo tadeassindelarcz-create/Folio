@@ -195,6 +195,15 @@ public struct SearchResult: Identifiable, Hashable, Sendable {
     }
 }
 
+extension Instrument {
+    /// A new investment that follows the price of a search result.
+    public init(_ result: SearchResult) {
+        self.init(
+            assetClass: result.assetClass, symbol: result.symbol, name: result.name, currency: MarketClient.usualCurrency(of: result.quoteSymbol),
+            quoteSymbol: result.quoteSymbol, exchange: result.exchange.isEmpty ? nil : result.exchange)
+    }
+}
+
 public enum MarketError: Error, Equatable, Sendable {
     case unknownSymbol
     case noPrice
