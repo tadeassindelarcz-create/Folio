@@ -11,6 +11,7 @@ struct FolioApp: App {
             RootView()
                 .environment(state)
                 .environment(\.hidesAmounts, state.hidesAmounts)
+                .defaultAppStorage(state.defaults)
                 .frame(minWidth: 880, minHeight: 560)
                 .onOpenURL { state.importFiles([$0]) }
                 .onAppear { delegate.onQuit = { state.workspace.close() } }

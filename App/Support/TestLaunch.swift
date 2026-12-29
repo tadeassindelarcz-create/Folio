@@ -13,8 +13,7 @@ enum TestLaunch {
         let workspace = Workspace(
             store: LibraryStore(folder: folder), cache: MarketCache(file: folder.appending(path: "Market.json")),
             client: MarketClient(transport: NoNetwork()), defaults: defaults)
-        let state = AppState(workspace: workspace)
-        state.hidesAmounts = false
+        let state = AppState(workspace: workspace, defaults: defaults)
         workspace.open()
         if arguments.contains("--sample") { workspace.showSample() }
         if let index = arguments.firstIndex(of: "--import"), arguments.indices.contains(index + 1) {

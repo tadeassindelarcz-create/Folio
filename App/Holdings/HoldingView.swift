@@ -83,7 +83,7 @@ private struct HoldingPage: View {
                 QuantityText(quantity: position.quantity, symbol: instrument.symbol)
             }
             StatTile(
-                title: "Open gain", help: "What it is worth now, compared with what you paid for it.", value: holding.unrealizedGain,
+                title: "Unrealised gain", help: "What it is worth now, compared with what you paid for it.", value: holding.unrealizedGain,
                 currency: currency, signed: true
             ) { ChangeText(ratio: holding.unrealizedRatio, currency: currency) }
             StatTile(
@@ -95,7 +95,7 @@ private struct HoldingPage: View {
                     Text(position.isCostEstimated ? "in all, partly estimated" : "in all")
                 }
             }
-            StatTile(title: "Sold gain", value: position.realizedGain, currency: currency, signed: true) { Text("from sales") }
+            StatTile(title: "Realised gain", value: position.realizedGain, currency: currency, signed: true) { Text("from sales") }
             StatTile(title: "Income", value: position.income, currency: currency, signed: true) { Text("after tax") }
         }
     }

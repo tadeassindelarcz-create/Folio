@@ -41,7 +41,7 @@ struct ValueChart: View {
     private var legend: some View {
         HStack(spacing: 16) {
             LineKey(color: .chartLine, title: "Value")
-            LineKey(color: .chartMuted, title: "Paid for it")
+            LineKey(color: .chartMuted, title: "Invested")
         }
         .font(.callout)
     }
@@ -57,7 +57,7 @@ struct ValueChart: View {
             if measure == .investments {
                 ForEach(points) { point in
                     LineMark(
-                        x: .value("Day", point.day.noon), y: .value("Paid for it", point.invested), series: .value("Line", "Paid for it"))
+                        x: .value("Day", point.day.noon), y: .value("Invested", point.invested), series: .value("Line", "Invested"))
                 }
                 .foregroundStyle(Color.chartMuted)
                 .lineStyle(ChartScale.line)
@@ -87,8 +87,8 @@ struct ValueChart: View {
                 ChartTooltip(date: point.day.noon) {
                     TooltipRow(color: .chartLine, title: measure.title) { MoneyText(value(point), currency) }
                     if measure == .investments {
-                        TooltipRow(color: .chartMuted, title: "Paid for it") { MoneyText(point.invested, currency) }
-                        TooltipRow(color: nil, title: "Gain so far") { MoneyText(point.gain, currency, signed: true) }
+                        TooltipRow(color: .chartMuted, title: "Invested") { MoneyText(point.invested, currency) }
+                        TooltipRow(color: nil, title: "Total gain") { MoneyText(point.gain, currency, signed: true) }
                     }
                 }
             }
@@ -113,7 +113,7 @@ struct HistoryTable: View {
             TableColumn("Day") { Text(Format.day($0.day.noon)) }
             TableColumn("Net worth") { MoneyText($0.netWorth, currency).monospacedDigit() }
             TableColumn("Investments") { MoneyText($0.investments, currency).monospacedDigit() }
-            TableColumn("Paid for them") { MoneyText($0.invested, currency).monospacedDigit() }
+            TableColumn("Invested") { MoneyText($0.invested, currency).monospacedDigit() }
             TableColumn("Cash") { MoneyText($0.cash, currency).monospacedDigit() }
         }
     }

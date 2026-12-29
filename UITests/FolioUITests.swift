@@ -81,20 +81,30 @@ final class FolioUITests: XCTestCase {
         XCTAssertEqual(text(of: total), "€2,500.00")
     }
 
-    func testOpeningEveryEditor() {
+    func testAddingAnAccount() {
+        launch()
+        XCTAssert(app.staticTexts["Welcome to Folio"].waitForExistence(timeout: 30))
+        app.menuBars.menuBarItems["File"].click()
+        app.menuBars.menuItems["Add Account…"].click()
+        type("Savings", into: "account-name")
+        capture("editor-account")
+        app.buttons["save"].firstMatch.click()
+        XCTAssert(app.staticTexts["Balances"].waitForNonExistence(timeout: 1))
+        XCTAssert(app.buttons["Enter Balance…"].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    /// What is added while the sample is open must not end up in the sample.
+    func testAddingClosesTheSample() {
         launch("--sample")
         XCTAssert(app.buttons["close-sample"].waitForExistence(timeout: 30))
         app.typeKey("n", modifierFlags: .command)
         XCTAssert(app.textFields["investment-search"].waitForExistence(timeout: 10))
-        capture("editor-investment")
-        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertFalse(app.buttons["close-sample"].exists)
+    }
 
-        app.menuBars.menuBarItems["File"].click()
-        app.menuBars.menuItems["Add Account…"].click()
-        XCTAssert(app.textFields["account-name"].firstMatch.waitForExistence(timeout: 10))
-        capture("editor-account")
-        app.typeKey(.escape, modifierFlags: [])
-
+    func testEditingAnInvestment() {
+        launch("--sample")
+        XCTAssert(app.buttons["close-sample"].waitForExistence(timeout: 30))
         app.typeKey("2", modifierFlags: .command)
         let row = app.staticTexts["Bitcoin"].firstMatch
         XCTAssert(row.waitForExistence(timeout: 10))
@@ -103,7 +113,7 @@ final class FolioUITests: XCTestCase {
         XCTAssert(edit.waitForExistence(timeout: 10))
         edit.click()
         XCTAssert(app.buttons["Change"].firstMatch.waitForExistence(timeout: 10))
-        capture("editor-instrument")
+        capture("editor-investment")
     }
 
     func testLookingAroundTheSample() {

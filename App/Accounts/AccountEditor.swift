@@ -57,7 +57,7 @@ struct AccountEditor: View {
             library.upsert(result)
             if let balance { library.upsert(BalanceEntry(accountID: result.id, date: Date(), amount: balance, currency: result.currency)) }
         }
-        if isNew { state.place = .account(result.id) }
+        if isNew { state.go(to: .account(result.id)) }
         dismiss()
     }
 }

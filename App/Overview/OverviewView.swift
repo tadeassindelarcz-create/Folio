@@ -120,13 +120,13 @@ private struct Figures: View {
                 Text(share(portfolio.cash).map { "\($0) of net worth" } ?? " ")
             }
             StatTile(
-                title: "Open gain", help: "What your holdings are worth now, compared with what you paid for them.",
+                title: "Unrealised gain", help: "What your holdings are worth now, compared with what you paid for them.",
                 value: portfolio.unrealizedGain, currency: currency, signed: true
             ) {
                 ChangeText(ratio: portfolio.unrealizedRatio, currency: currency)
             }
             StatTile(
-                title: "Sold gain", help: "Profit and loss from everything you have sold.", value: portfolio.realizedGain,
+                title: "Realised gain", help: "Profit and loss from everything you have sold.", value: portfolio.realizedGain,
                 currency: currency, signed: true
             ) { Text("from sales") }
             StatTile(

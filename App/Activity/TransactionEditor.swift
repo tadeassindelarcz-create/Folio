@@ -33,6 +33,10 @@ struct TransactionEditor: View {
     }
 
     private var library: Library { state.workspace.library }
+    /// Money in or out of an account whose cash does not follow its transactions.
+    private var movesCashOnPaper: Bool {
+        !draft.needsInstrument && library.account(draft.accountID)?.cashPolicy != .followsTransactions
+    }
     private var isNewInstrument: Bool { draft.instrument.map { library.instrument($0.id) == nil } ?? false }
 
     var body: some View {
@@ -48,6 +52,11 @@ struct TransactionEditor: View {
                         DatePicker("Date", selection: day, in: ...Date(), displayedComponents: .date)
                         accountPicker
                         TextField("Note", text: $draft.note, prompt: Text("Optional"))
+                    } footer: {
+                        if movesCashOnPaper {
+                            Text("The cash of this account is the balance you entered, so this does not change it. You can switch that on the account's page.")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }

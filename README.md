@@ -11,7 +11,7 @@ A free Mac app. Your data stays on your Mac.
 - **Prices that update by themselves.** Shares, ETFs, funds and major crypto.
 - **Statement import.** Drop in a file from your app. Folio shows what it found before it adds anything, and skips what it already has.
 - **Entry by hand.** Search for an investment and type in what you bought. Funds that no price service covers can have prices you enter yourself.
-- **Honest gains.** Open and sold gains, dividends, interest, fees, taxes, share splits and the exchange rate of each day all count.
+- **Honest gains.** Unrealised and realised gains, dividends, interest, fees, taxes, share splits and the exchange rate of each day all count.
 - **Nothing is final.** Every change can be undone, every import can be taken back, and there is a daily backup.
 
 ## Install

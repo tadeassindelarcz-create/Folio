@@ -44,6 +44,7 @@ private struct DataSettings: View {
 
     var body: some View {
         let store = state.workspace.store
+        let isSample = state.workspace.isSample
         let backups = store.backups
         Form {
             Section {
@@ -57,15 +58,15 @@ private struct DataSettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                LabeledContent("Save a copy") { Button("Save Backup…") { state.saveBackup() }.disabled(state.workspace.library.isEmpty) }
-                LabeledContent("Go back to a copy") { Button("Restore Backup…") { state.chooseBackup() }.disabled(state.workspace.isSample) }
+                LabeledContent("Save a copy") { Button("Save Backup…") { state.saveBackup() }.disabled(isSample || state.workspace.library.isEmpty) }
+                LabeledContent("Go back to a copy") { Button("Restore Backup…") { state.chooseBackup() }.disabled(isSample) }
                 LabeledContent("For a spreadsheet") {
-                    Button("Export Transactions…") { state.exportTransactions() }.disabled(state.workspace.library.transactions.isEmpty)
+                    Button("Export Transactions…") { state.exportTransactions() }.disabled(isSample || state.workspace.library.transactions.isEmpty)
                 }
             }
             Section {
                 LabeledContent("Sample data") {
-                    if state.workspace.isSample {
+                    if isSample {
                         Button("Close Sample") { state.leaveSample() }
                     } else {
                         Button("Show Sample") { state.showSample() }

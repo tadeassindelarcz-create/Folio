@@ -92,7 +92,7 @@ private struct MainToolbar: ToolbarContent {
             Menu {
                 Button("Add Investment…", systemImage: "plus.circle") { state.addTransaction() }
                 Button("Add Bank Balance…", systemImage: "building.columns") { state.addBalance() }
-                Button("Add Account…", systemImage: "folder.badge.plus") { state.sheet = .account(nil) }
+                Button("Add Account…", systemImage: "folder.badge.plus") { state.addAccount() }
                 Divider()
                 Button("Import Statements…", systemImage: "square.and.arrow.down") { state.chooseFiles() }
             } label: {
