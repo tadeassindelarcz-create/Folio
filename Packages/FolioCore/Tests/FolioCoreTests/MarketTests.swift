@@ -479,6 +479,41 @@ private actor Listener {
         #expect(try await MarketClient(transport: network, spacing: .zero).resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "ABC.PA")
     }
 
+    @Test func aTickerInAnotherCurrencyHasToCostTheSame() async throws {
+        let network = FakeNetwork()
+        network.answer("search?q=ABC", .success(#"{"quotes":[{"symbol":"ABC.L","quoteType":"EQUITY"},{"symbol":"ABC","quoteType":"EQUITY"}]}"#))
+        network.quote("ABC.L", 40, currency: "GBP")
+        network.quote("ABC", 120)
+        let instrument = Instrument(assetClass: .stock, symbol: "ABC", name: "ABC", currency: "EUR")
+        let client = MarketClient(transport: network, spacing: .zero)
+        // Without exchange rates nothing can be compared.
+        #expect(try await client.resolve(instrument, trades: [trade(instrument, "101")]) == nil)
+
+        var rates = RateTable()
+        rates.merge(daily: ["USD": DaySeries([(Day(year: 2025, month: 10, day: 1), 1.2)]), "GBP": DaySeries([(Day(year: 2025, month: 10, day: 1), 0.8)])])
+        #expect(try await client.resolve(instrument, trades: [trade(instrument, "101")], rates: rates)?.symbol == "ABC")
+        #expect(try await client.resolve(instrument, trades: [trade(instrument, "150")], rates: rates) == nil)
+        #expect(try await client.resolve(instrument, trades: [], rates: rates) == nil)
+
+        // The rate is asked for when it is not there yet.
+        network.quote("EURUSD=X", 1.2, type: "CURRENCY")
+        #expect(try await client.resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "ABC")
+    }
+
+    @Test func oldTradesOnTodaysScaleAreRecognised() async throws {
+        let network = FakeNetwork()
+        network.answer("/chart/ABC?", .success("""
+            {"chart":{"result":[{"meta":{"currency":"USD","symbol":"ABC","instrumentType":"EQUITY","regularMarketPrice":100,"regularMarketTime":1770000000},
+            "timestamp":[1759900000,1770000000],"events":{"splits":{"a":{"date":1765000000,"numerator":10,"denominator":1}}},"indicators":{"quote":[{"close":[100,100]}]}}]}}
+            """))
+        network.answer("search?q=ABC", .success(#"{"quotes":[]}"#))
+        let instrument = Instrument(assetClass: .stock, symbol: "ABC", name: "ABC", currency: "USD")
+        let client = MarketClient(transport: network, spacing: .zero)
+        #expect(try await client.resolve(instrument, trades: [trade(instrument, "1010")]) != nil)
+        #expect(try await client.resolve(instrument, trades: [trade(instrument, "101")]) != nil)
+        #expect(try await client.resolve(instrument, trades: [trade(instrument, "400")]) == nil)
+    }
+
     @Test func givesUpWhenNothingFits() async throws {
         let network = FakeNetwork()
         network.answer("search?q=ABC", .success(#"{"quotes":[]}"#))

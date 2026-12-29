@@ -300,7 +300,7 @@ public final class Workspace {
                     var wanted = instrument
                     if let symbol = wanted.quoteSymbol, unknownSymbols.contains(symbol) { wanted.quoteSymbol = nil }
                     let trades = library.transactions.filter { $0.instrumentID == instrument.id }
-                    let listing = try await client.resolve(wanted, trades: trades)
+                    let listing = try await client.resolve(wanted, trades: trades, rates: rates)
                     guard !Task.isCancelled else { break }
                     if let listing {
                         unknownSymbols.remove(listing.symbol)
@@ -332,10 +332,15 @@ public final class Workspace {
         guard var instrument = library.instrument(id) else { return false }
         if needsPrice(instrument) { instrument.quoteSymbol = listing.symbol }
         guard instrument.quoteSymbol == listing.symbol else { return false }
-        if let name = listing.name, instrument.name.isEmpty || instrument.name == instrument.symbol { instrument.name = name }
+        if let name = listing.name, !instrument.hasProperName { instrument.name = name }
         if instrument.symbol.isEmpty { instrument.symbol = listing.symbol.split(separator: ".").first.map(String.init) ?? listing.symbol }
         if instrument.exchange == nil, instrument.assetClass != .crypto { instrument.exchange = listing.exchange }
         if instrument.assetClass == .stock, let better = listing.assetClass { instrument.assetClass = better }
+        // Until now it may only have been a guess, because the statement did not say.
+        if instrument.currency != listing.quote.currency, instrument.assetClass != .crypto, instrument.manualPrices.isEmpty,
+            !library.transactions.contains(where: { $0.instrumentID == id && $0.priceCurrency != nil }) {
+            instrument.currency = listing.quote.currency
+        }
         guard instrument != library.instrument(id) else { return false }
         library.upsert(instrument)
         return true

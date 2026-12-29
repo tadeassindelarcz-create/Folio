@@ -104,30 +104,41 @@ public struct MarketClient: Sendable {
 
     /// Finds the price feed for something a statement named only by ISIN or ticker.
     ///
-    /// The same letters can mean different companies in different places, so a match has to be in the
-    /// right currency or cost about the same on the day it was traded.
-    public func resolve(_ instrument: Instrument, trades: [Transaction], now: Date = Date()) async throws -> Listing? {
+    /// The same letters can mean different companies in different places. A match therefore has to cost about
+    /// the same on the day it was traded, and without a trade to compare it has to be in the right currency.
+    public func resolve(
+        _ instrument: Instrument, trades: [Transaction], rates: RateTable = RateTable(), now: Date = Date()
+    ) async throws -> Listing? {
         let first = trades.map { Day($0.date) }.min()
-        let trade = trades.filter { $0.price != nil }.max { $0.date < $1.date }
+        let paid = trades.compactMap(\.tradePrice).max { $0.date < $1.date }
+        // An ISIN names one share only, wherever it is listed.
+        let certain = try await symbols(byISINOf: instrument)
+        var seen: Set<String> = []
         var fallback: Listing?
-        for symbol in try await candidates(for: instrument) {
+        for symbol in (certain + (try await symbols(byTickerOf: instrument))).filter({ seen.insert($0).inserted }).prefix(8) {
             let listing: Listing
             do { listing = try await self.listing(symbol, since: first ?? Day(now).advanced(by: -30), now: now) }
             catch MarketError.unknownSymbol, MarketError.noPrice, MarketError.badResponse { continue }
 
             let isSameCurrency = listing.quote.currency == instrument.currency
-            let isPlausible = trade.map { Self.costsTheSame(listing, as: $0) }
-            if isSameCurrency, isPlausible ?? true { return listing }
-            // The same fund listed in another currency still gives the right value after conversion.
-            if fallback == nil, instrument.isin != nil, isPlausible ?? true { fallback = listing }
+            let isLikely = isSameCurrency || certain.contains(symbol)
+            guard try await costsTheSame(listing, as: paid, within: isLikely ? 1.4 : 1.15, rates) ?? isLikely else { continue }
+            if isSameCurrency { return listing }
+            // The same share listed in another currency still gives the right value after conversion.
+            if fallback == nil { fallback = listing }
         }
         return fallback
     }
 
-    private func candidates(for instrument: Instrument) async throws -> [String] {
+    private func symbols(byISINOf instrument: Instrument) async throws -> [String] {
         var symbols: [String] = []
-        if let guess = instrument.quoteSymbol { symbols.append(guess) }
+        if let known = instrument.quoteSymbol { symbols.append(known) }
         if let isin = instrument.isin { symbols += try await search(isin).map(\.quoteSymbol) }
+        return symbols
+    }
+
+    private func symbols(byTickerOf instrument: Instrument) async throws -> [String] {
+        var symbols: [String] = []
         if !instrument.symbol.isEmpty {
             // Classes of shares are written "BRK.B" or "BRK B" by brokers and "BRK-B" by the feed.
             let plain = String(instrument.symbol.map { $0 == "." || $0 == " " ? "-" : $0 })
@@ -139,8 +150,7 @@ public struct MarketClient: Sendable {
         } else if instrument.isin == nil, !instrument.name.isEmpty {
             symbols += try await search(instrument.name).map(\.quoteSymbol)
         }
-        var seen: Set<String> = []
-        return Array(symbols.filter { seen.insert($0).inserted }.prefix(8))
+        return symbols
     }
 
     private static func rank(_ symbol: String, _ currency: String) -> Int {
@@ -160,12 +170,22 @@ public struct MarketClient: Sendable {
         return suffixes.first { $0.value.contains(String(symbol[dot...])) }?.key ?? "USD"
     }
 
-    /// Compares with the close on the day of a trade. Prices in different currencies cannot be compared here.
-    private static func costsTheSame(_ listing: Listing, as trade: Transaction) -> Bool {
-        guard let paid = trade.price?.doubleValue, paid > 0, (trade.priceCurrency ?? trade.currency) == listing.quote.currency,
-            let close = listing.history.close(onOrBefore: Day(trade.date)), close > 0
-        else { return true }
-        let ratio = paid / close
-        return ratio > 0.7 && ratio < 1.4
+    /// Compares with the close on the day of a trade. Nil when there is nothing to compare.
+    private func costsTheSame(_ listing: Listing, as paid: Position.TradePrice?, within factor: Double, _ rates: RateTable) async throws -> Bool? {
+        guard let paid else { return nil }
+        let day = Day(paid.date)
+        let history = listing.history
+        guard let close = history.closes.value(onOrBefore: day), close > 0,
+            let rate = try await knownRate(from: paid.currency, to: history.currency, on: day, rates)
+        else { return nil }
+        // Some statements list old trades as they would be after a later split.
+        return [history.splitFactor(after: day), 1].contains { abs(log(paid.value * rate / (close * $0))) < log(factor) }
+    }
+
+    private func knownRate(from source: String, to target: String, on day: Day, _ rates: RateTable) async throws -> Double? {
+        if source == target { return 1 }
+        if let from = rates.perEuro(source, on: day), let to = rates.perEuro(target, on: day) { return to / from }
+        do { return try await rate(from: source, to: target, on: day) }
+        catch MarketError.unknownSymbol, MarketError.noPrice, MarketError.badResponse { return nil }
     }
 }

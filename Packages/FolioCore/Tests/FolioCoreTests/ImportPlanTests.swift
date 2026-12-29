@@ -100,6 +100,15 @@ import Testing
         #expect(library.accounts.count == 2)
     }
 
+    @Test func anInvestmentWithoutANameShowsItsISIN() throws {
+        var library = Library()
+        try plan("""
+            "Buy/Sell","TradeDate","ISIN","Quantity","TradePrice","TradeMoney","CurrencyPrimary","IBCommission","IBCommissionCurrency"
+            "BUY","20230522","US9220427424","95","93.78","8909.1","USD","-1","USD"
+            """, library).apply(to: &library)
+        #expect(library.instruments.map(\.name) == ["US9220427424"])
+    }
+
     @Test func theSameTickerInAnotherCurrencyIsSomethingElse() throws {
         var library = Library()
         for currency in ["$|USD", "€|EUR"].map({ $0.split(separator: "|") }) {

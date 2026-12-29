@@ -67,6 +67,9 @@ public struct Instrument: Codable, Identifiable, Hashable, Sendable {
 
     public var latestManualPrice: ManualPrice? { manualPrices.max { $0.date < $1.date } }
 
+    /// False while a ticker or an ISIN stands in for the name.
+    var hasProperName: Bool { !name.isEmpty && name != symbol && name != isin }
+
     /// The currency that prices are shown in. Coins trade in every currency, so theirs is the user's own.
     public func shownCurrency(own: String) -> String { assetClass == .crypto ? own : currency }
 }

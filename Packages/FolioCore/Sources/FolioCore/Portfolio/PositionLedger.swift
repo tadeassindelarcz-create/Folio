@@ -19,6 +19,7 @@ public struct Position: Identifiable, Sendable {
         public var cost: Double
     }
 
+    /// What one unit cost in a trade.
     public struct TradePrice: Hashable, Sendable {
         public var value: Double
         public var currency: String
@@ -313,15 +314,7 @@ private struct InstrumentBook {
     private mutating func note(_ transaction: Transaction) {
         if position.firstDate == nil { position.firstDate = transaction.date }
         position.lastDate = transaction.date
-        if transaction.kind == .buy || transaction.kind == .sell, transaction.quantity > 0 {
-            if let price = transaction.price, price > 0 {
-                position.lastTrade = .init(
-                    value: price.doubleValue, currency: transaction.priceCurrency ?? transaction.currency, date: transaction.date)
-            } else if let amount = transaction.grossAmount, amount > 0 {
-                position.lastTrade = .init(
-                    value: (amount / transaction.quantity).doubleValue, currency: transaction.currency, date: transaction.date)
-            }
-        }
+        if let price = transaction.tradePrice { position.lastTrade = price }
         let step = PositionLedger.Step(
             day: Day(transaction.date), quantity: bags.values.reduce(Decimal(0)) { $0 + $1.quantity }.doubleValue,
             cost: bags.values.reduce(0) { $0 + $1.cost }, earned: position.realizedGain + position.income - position.fees,

@@ -59,8 +59,11 @@ struct XTBParser: StatementParser {
                 }
                 entry.kind = trade.1 == "OPEN" ? .buy : .sell
                 entry.quantity = units
-                entry.price = LooseNumber.parse(String(trade.3), mark: .point)
-                entry.priceCurrency = entry.instrument?.currency
+                // London trades in pounds, pence, dollars and euros, and the file does not say which.
+                if let currency = entry.instrument?.currency {
+                    entry.price = LooseNumber.parse(String(trade.3), mark: .point)
+                    entry.priceCurrency = currency
+                }
             case _ where kind.hasPrefix("divid"):  // The export has long misspelled it "DIVIDENT".
                 if let instrument = entry.instrument, instrument.exchangeSuffix == nil {
                     // An adjustment for a contract on an index, such as US30.cash.

@@ -33,7 +33,7 @@ Choose **File › Import Statements…** or drop files on the window. Take a sta
 | Revolut accounts | Statement, Excel | The account › Statement. Folio reads the balance, not your payments |
 | Trading 212 | History, CSV | Menu › History › Export. One year at a time, with everything ticked |
 | XTB | Cash operations, Excel or CSV | Account history › Cash operations › Export |
-| Interactive Brokers | Activity statement, CSV | Performance & Reports › Statements › Activity |
+| Interactive Brokers | Activity statement, CSV, in English | Performance & Reports › Statements › Activity |
 | Degiro | Transactions and Account statement, CSV or Excel | On the website: Inbox › Transactions › Export, and the same for Account statement |
 | Binance | Transaction history, CSV | On the website: Wallet › Asset History › Export Transaction Records |
 | Coinbase | Transaction history, CSV | On the website: your profile › Taxes › Transaction history |

@@ -278,6 +278,24 @@ import Testing
         workspace.close()
     }
 
+    /// XTB does not say what currency a price in London is in.
+    @Test func aGuessedCurrencyIsCorrected() async throws {
+        network.quote("CSPX.L", 600, type: "ETF")
+        network.quote("EURUSD=X", 1.2, type: "CURRENCY")
+        let workspace = workspace()
+        let statement = try parse("""
+            ID;Type;Time;Symbol;Comment;Amount
+            1;Stocks/ETF purchase;08.10.2025 10:00:00;CSPX.UK;OPEN BUY 2 @ 595.10;-990
+            """, name: "EUR_1_2025.csv")
+        workspace.edit { library in
+            ImportPlan(statement: statement, fileName: "a.csv", library: library, account: nil, currency: "EUR").apply(to: &library)
+        }
+        #expect(workspace.portfolio.investments == 990)
+        try await eventually("the price arrives") { abs(workspace.portfolio.investments - 1000) < 0.01 }
+        #expect(workspace.library.instruments.map(\.currency) == ["USD"])
+        workspace.close()
+    }
+
     @Test func anInvestmentNobodyKnowsIsReported() async throws {
         network.answer("search?q=", .success(#"{"quotes":[]}"#))
         let workspace = workspace()

@@ -13,13 +13,13 @@ struct OverviewView: View {
         let points = workspace.points(range)
         Page {
             Banners()
-            HStack(alignment: .bottom, spacing: 16) {
-                Headline(portfolio: portfolio, points: points, measure: measure, range: range)
-                Spacer(minLength: 0)
+            Headline(portfolio: portfolio, points: points, measure: measure, range: range)
+            HStack(spacing: 12) {
                 Picker("Shown", selection: $measure) {
                     ForEach(ValueChart.Measure.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
+                Spacer(minLength: 0)
                 RangePicker(range: $range)
                 Toggle("Show as table", systemImage: "tablecells", isOn: $showsTable)
                     .toggleStyle(.button).labelStyle(.iconOnly)

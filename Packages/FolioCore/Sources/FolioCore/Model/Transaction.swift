@@ -94,6 +94,14 @@ public struct Transaction: Codable, Identifiable, Hashable, Sendable {
         return price * quantity
     }
 
+    /// What one unit cost. Nil for everything but trades.
+    var tradePrice: Position.TradePrice? {
+        guard kind == .buy || kind == .sell, quantity > 0 else { return nil }
+        if let price, price > 0 { return .init(value: price.doubleValue, currency: priceCurrency ?? currency, date: date) }
+        guard let amount = grossAmount, amount > 0 else { return nil }
+        return .init(value: (amount / quantity).doubleValue, currency: currency, date: date)
+    }
+
     /// The signed change to the account's cash, in `currency`.
     public var cashEffect: Decimal {
         let gross = grossAmount ?? 0

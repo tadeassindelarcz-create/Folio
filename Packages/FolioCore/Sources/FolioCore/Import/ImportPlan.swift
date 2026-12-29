@@ -252,7 +252,8 @@ struct InstrumentMatcher {
         } else {
             instruments.append(
                 Instrument(
-                    assetClass: ref.assetClass ?? .stock, symbol: ref.symbol, name: ref.name.isEmpty ? ref.symbol : ref.name, isin: ref.isin,
+                    assetClass: ref.assetClass ?? .stock, symbol: ref.symbol,
+                    name: [ref.name, ref.symbol, ref.isin ?? ""].first { !$0.isEmpty } ?? "", isin: ref.isin,
                     currency: ref.currency ?? currency, quoteSymbol: Self.quoteSymbol(ref)))
         }
         return instruments.count - 1
@@ -269,9 +270,7 @@ struct InstrumentMatcher {
         guard instruments[index].assetClass != .crypto else { return }
         if instruments[index].isin == nil { instruments[index].isin = ref.isin }
         if instruments[index].symbol.isEmpty { instruments[index].symbol = ref.symbol }
-        if instruments[index].name.isEmpty || instruments[index].name == instruments[index].symbol, !ref.name.isEmpty {
-            instruments[index].name = ref.name
-        }
+        if !instruments[index].hasProperName, let name = [ref.name, ref.symbol].first(where: { !$0.isEmpty }) { instruments[index].name = name }
         if instruments[index].assetClass == .stock, let better = ref.assetClass { instruments[index].assetClass = better }
         if instruments[index].quoteSymbol == nil, !instruments[index].isPricedByHand {
             instruments[index].quoteSymbol = Self.quoteSymbol(ref)
