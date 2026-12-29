@@ -101,12 +101,13 @@ public enum SampleData {
         }
         func trade(_ kind: Transaction.Kind, _ item: Instrument, _ account: Account, _ day: Day, value: Double? = nil, units: Double? = nil, fee: Decimal = 0) {
             let unit = price(item, day, in: account.currency)
+            let quoted = item.shownCurrency(own: account.currency)
             let places = item.assetClass == .crypto ? 6 : 4
             let quantity = Decimal(measured: units ?? (value ?? 0) / unit).rounded(places)
             library.transactions.append(
                 Transaction(
                     accountID: account.id, instrumentID: item.id, kind: kind, date: day.start.addingTimeInterval(14.6 * 3600), quantity: quantity,
-                    price: Decimal(measured: price(item, day, in: item.currency)).rounded(2), priceCurrency: item.currency,
+                    price: Decimal(measured: price(item, day, in: quoted)).rounded(2), priceCurrency: quoted,
                     amount: Decimal(measured: quantity.doubleValue * unit).rounded(2), fee: fee, currency: account.currency))
         }
         func cash(_ kind: Transaction.Kind, _ account: Account, _ day: Day, _ amount: Double, _ item: Instrument? = nil, tax: Double = 0) {

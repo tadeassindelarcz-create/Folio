@@ -76,7 +76,12 @@ public struct RateTable: Codable, Hashable, Sendable {
     public init() {}
 
     public var isEmpty: Bool { daily.isEmpty && live.isEmpty }
-    public var lastDay: Day? { daily["USD"]?.last?.day }
+
+    /// The newest day in the central bank's rates, which start in 1999. Nil when that history was never loaded.
+    public var lastBankDay: Day? {
+        guard let dollars = daily["USD"], let first = dollars.first, first.day < Day(year: 2000, month: 1, day: 1) else { return nil }
+        return dollars.last?.day
+    }
 
     public mutating func merge(daily rates: [String: DaySeries]) {
         for (code, series) in rates { daily[code, default: DaySeries()].merge(series) }

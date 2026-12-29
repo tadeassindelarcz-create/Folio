@@ -113,7 +113,7 @@ struct InstrumentPicker: View {
             }
             CurrencyPicker(title: "Price currency", code: $currency, others: [state.workspace.baseCurrency])
             Button("Add “\(search.query)”") {
-                onPick(Instrument(assetClass: assetClass, symbol: "", name: search.query, currency: currency))
+                onPick(Instrument(assetClass: assetClass, symbol: "", name: search.query, currency: currency, isPricedByHand: true))
             }
         } else {
             Button("Add “\(search.query)” without a live price…") {

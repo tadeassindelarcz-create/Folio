@@ -47,6 +47,8 @@ struct TransactionTable: View {
         }
         .onDeleteCommand { state.deleteTransactions(selection) }
         .onChange(of: transactions, initial: true) { makeRows() }
+        .onChange(of: state.workspace.library.instruments) { makeRows() }
+        .onChange(of: state.workspace.library.accounts) { makeRows() }
         .onChange(of: order) { rows.sort(using: order) }
     }
 

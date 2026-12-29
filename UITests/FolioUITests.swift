@@ -48,6 +48,22 @@ final class FolioUITests: XCTestCase {
         XCTAssert(app.staticTexts["Welcome to Folio"].waitForExistence(timeout: 10))
     }
 
+    func testBuyingACoin() {
+        launch()
+        XCTAssert(app.staticTexts["Welcome to Folio"].waitForExistence(timeout: 30))
+        app.typeKey("n", modifierFlags: .command)
+        type("Bitc", into: "investment-search")
+        button(containing: "Bitcoin").click()
+        type("0.5", into: "quantity")
+        type("40000", into: "price")
+        capture("coin")
+        app.buttons["save"].firstMatch.click()
+        // Coins are paid in the main currency unless another one is chosen.
+        let total = app.staticTexts["headline-value"]
+        XCTAssert(total.waitForExistence(timeout: 10))
+        XCTAssertEqual(text(of: total), "€20,000.00")
+    }
+
     func testImportingAStatement() throws {
         let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "revolut-stocks", withExtension: "csv"))
         launch("--import", file.path)
@@ -87,10 +103,14 @@ final class FolioUITests: XCTestCase {
         app.menuBars.menuBarItems["File"].click()
         app.menuBars.menuItems["Add Account…"].click()
         type("Savings", into: "account-name")
+        type("1500", into: "amount")
         capture("editor-account")
         app.buttons["save"].firstMatch.click()
-        XCTAssert(app.staticTexts["Balances"].waitForNonExistence(timeout: 1))
         XCTAssert(app.buttons["Enter Balance…"].firstMatch.waitForExistence(timeout: 10))
+        app.typeKey("1", modifierFlags: .command)
+        let total = app.staticTexts["headline-value"]
+        XCTAssert(total.waitForExistence(timeout: 10))
+        XCTAssertEqual(text(of: total), "€1,500.00")
     }
 
     /// What is added while the sample is open must not end up in the sample.

@@ -38,7 +38,7 @@ struct AllocationCard: View {
                     ForEach(Grouping.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden().fixedSize()
-                .help(grouping == .currency ? "The currency that each price is quoted in." : "")
+                .help(grouping == .currency ? "The currency that each investment trades in. Coins trade in all of them." : "")
             }
             ForEach(parts) { part in
                 PartRow(part: part, share: total > 0 ? part.value / total : 0, length: part.value / largest, currency: portfolio.baseCurrency)
@@ -57,7 +57,10 @@ struct AllocationCard: View {
             for holding in portfolio.holdings { sums[holding.instrument.name, default: 0] += holding.value ?? 0 }
             sums["Cash", default: 0] += portfolio.cash
         case .currency:
-            for holding in portfolio.holdings { sums[holding.priceCurrency, default: 0] += holding.value ?? 0 }
+            for holding in portfolio.holdings {
+                let kind = holding.instrument.assetClass
+                sums[kind == .crypto ? kind.pluralTitle : holding.priceCurrency, default: 0] += holding.value ?? 0
+            }
             for line in portfolio.accounts.flatMap(\.cashLines) { sums[line.key.currency, default: 0] += line.value ?? 0 }
         case .account:
             for account in portfolio.accounts { sums[account.account.name, default: 0] += account.total }

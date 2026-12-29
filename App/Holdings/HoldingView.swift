@@ -88,7 +88,7 @@ private struct HoldingPage: View {
             ) { ChangeText(ratio: holding.unrealizedRatio, currency: currency) }
             StatTile(
                 title: "Average price", help: "What you paid per unit, without fees. The gain counts fees and the exchange rate of each day too.",
-                value: position.averagePrice, currency: instrument.currency
+                value: position.averagePrice, currency: position.priceCurrency
             ) {
                 HStack(spacing: 4) {
                     MoneyText(position.cost, currency)

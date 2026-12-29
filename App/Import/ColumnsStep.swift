@@ -18,15 +18,16 @@ struct ColumnsStep: View {
         .padding(16)
     }
 
-    private var options: some View {
-        HStack(spacing: 14) {
-            if session.sheets.count > 1 {
-                Picker("Table", selection: $session.sheetIndex) {
-                    ForEach(session.sheets.indices, id: \.self) { index in
-                        Text(session.sheets[index].name.isEmpty ? "Table \(index + 1)" : session.sheets[index].name).tag(index)
-                    }
+    @ViewBuilder private var options: some View {
+        if session.sheets.count > 1 {
+            Picker("Table", selection: $session.sheetIndex) {
+                ForEach(session.sheets.indices, id: \.self) { index in
+                    Text(session.sheets[index].name.isEmpty ? "Table \(index + 1)" : session.sheets[index].name).tag(index)
                 }
             }
+            .fixedSize()
+        }
+        HStack(spacing: 14) {
             if let sheet = session.sheet {
                 Picker("Titles in row", selection: $session.mapping.headerRow) {
                     ForEach(0..<min(sheet.rows.count, 30), id: \.self) { Text("\($0 + 1)").tag($0) }

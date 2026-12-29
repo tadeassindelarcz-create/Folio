@@ -18,8 +18,7 @@ enum Format {
     /// Prices below one, as many coins have, keep more digits.
     static func price(_ value: Double, _ currency: String) -> String {
         guard Currency.isFiat(currency) else { return "\(quantity(Decimal(measured: value))) \(currency)" }
-        let digits = abs(value) >= 1 || value == 0 ? 2...2 : 2...6
-        return value.formatted(.currency(code: currency).precision(.fractionLength(digits)))
+        return value.formatted(.currency(code: currency).precision(.fractionLength(2...value.priceDecimals)))
     }
 
     static func percent(_ ratio: Double, signed: Bool = true, digits: Int = 2) -> String {

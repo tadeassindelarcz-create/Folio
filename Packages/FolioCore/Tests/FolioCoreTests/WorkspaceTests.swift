@@ -78,6 +78,23 @@ import Testing
         #expect(draft.transaction()?.externalID == "X1")
     }
 
+    @Test func coinsArePaidInTheUsersCurrency() {
+        let coin = Instrument(assetClass: .crypto, symbol: "BTC", name: "Bitcoin", currency: "USD", quoteSymbol: "BTC-USD")
+        var draft = TransactionDraft(instrument: coin, accountID: account, currency: "CZK", date: at(2025, 1, 2))
+        #expect([draft.priceCurrency, draft.currency] == ["CZK", "CZK"])
+        draft.choose(share, own: "CZK")
+        #expect([draft.priceCurrency, draft.currency] == ["USD", "USD"])
+    }
+
+    @Test func aDetourOverADepositKeepsTheTradesCurrency() {
+        var draft = TransactionDraft(instrument: share, accountID: account, currency: "EUR", date: at(2025, 1, 2))
+        draft.kind = .deposit
+        draft.currency = "EUR"
+        draft.kind = .sell
+        #expect(draft.currency == "USD")
+        #expect(!draft.isPaidInAnotherCurrency)
+    }
+
     @Test func otherKindsKeepOnlyTheirFields() throws {
         var draft = TransactionDraft(kind: .dividend, instrument: share, accountID: account, currency: "EUR", date: at(2025, 1, 2))
         (draft.amount, draft.tax, draft.quantity) = (10, d("1.5"), 7)
@@ -269,9 +286,104 @@ import Testing
         try await eventually("it is reported") { workspace.unmatched == [id] }
         // The last price paid stands in until something better is known.
         #expect(workspace.portfolio.netWorth == 200)
-        workspace.edit { $0.instruments[0].manualPrices = [.init(date: Date(), price: 150)] }
+        workspace.edit {
+            $0.instruments[0].isPricedByHand = true
+            $0.instruments[0].manualPrices = [.init(date: Date(), price: 150)]
+        }
         #expect(workspace.unmatched.isEmpty)
         #expect(workspace.portfolio.netWorth == 300)
+        workspace.close()
+    }
+
+    @Test func aCorrectedTickerIsTriedAgain() async throws {
+        network.answer("search?q=ACNE", .success(#"{"quotes":[]}"#))
+        network.answer("search?q=ACME", .success(#"{"quotes":[{"symbol":"ACME.DE","quoteType":"ETF"}]}"#))
+        network.quote("ACME.DE", 101, currency: "EUR", type: "ETF")
+        let workspace = workspace()
+        workspace.edit(buy(nil, "ACNE"))
+        try await eventually("it is reported") { workspace.unmatched.count == 1 }
+        #expect(workspace.pricePoints(workspace.library.instruments[0], .all).map(\.price) == [100])
+        workspace.edit { $0.instruments[0].symbol = "ACME" }
+        try await eventually("the right one is found") { workspace.library.instruments[0].quoteSymbol == "ACME.DE" }
+        #expect(workspace.unmatched.isEmpty)
+        workspace.close()
+    }
+
+    @Test func whatIsAddedDuringASearchIsFoundToo() async throws {
+        for ticker in ["ONE", "TWO", "SIX"] {
+            network.answer("search?q=\(ticker)", .success(#"{"quotes":[{"symbol":"\#(ticker).DE","quoteType":"ETF"}]}"#))
+            network.quote("\(ticker).DE", 101, currency: "EUR", type: "ETF")
+        }
+        let workspace = workspace()
+        for ticker in ["ONE", "TWO", "SIX"] {
+            workspace.edit(buy(nil, ticker))
+            await Task.yield()
+        }
+        try await eventually("all are found") { workspace.library.instruments.allSatisfy { $0.quoteSymbol != nil } }
+        workspace.close()
+    }
+
+    @Test func anInvestmentPricedByHandIsLeftAlone() async throws {
+        network.answer("search?q=", .success(#"{"quotes":[{"symbol":"ACME.DE","quoteType":"ETF"}]}"#))
+        network.quote("ACME.DE", 101, currency: "EUR", type: "ETF")
+        let workspace = workspace()
+        workspace.edit {
+            buy(nil)(&$0)
+            $0.instruments[0].isPricedByHand = true
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(!network.asked.contains { $0.contains("search") })
+        #expect(workspace.unmatched.isEmpty)
+        #expect(workspace.portfolio.netWorth == 200)
+        #expect(workspace.pricePoints(workspace.library.instruments[0], .all).map(\.price) == [100])
+        workspace.close()
+    }
+
+    @Test func offersThePriceOfADay() async throws {
+        network.quote("BTC-USD", 60_000, type: "CRYPTOCURRENCY")
+        network.quote("EURUSD=X", 1.2, type: "CURRENCY")
+        network.quote("EURCZK=X", 24, type: "CURRENCY")
+        network.quote("SHRE", 200)
+        let workspace = workspace()
+        let coin = Instrument(assetClass: .crypto, symbol: "BTC", name: "Bitcoin", currency: "USD", quoteSymbol: "BTC-USD")
+        let share = Instrument(assetClass: .stock, symbol: "SHRE", name: "Share", currency: "USD", quoteSymbol: "SHRE")
+        let today = Day(Date())
+        #expect(try await workspace.price(of: coin, on: today, in: "EUR") == .init(amount: 50_000, currency: "EUR", isNow: true))
+        #expect(try await workspace.price(of: coin, on: today, in: "CZK") == .init(amount: 1_200_000, currency: "CZK", isNow: true))
+        #expect(try await workspace.price(of: share, on: today, in: "EUR") == .init(amount: 200, currency: "USD", isNow: true))
+        // The fake history starts on 8 October 2025.
+        let first = Day(year: 2025, month: 10, day: 8)
+        #expect(try await workspace.price(of: share, on: first, in: "EUR") == .init(amount: 199, currency: "USD", isNow: false))
+        #expect(try await workspace.price(of: share, on: first.advanced(by: -9), in: "EUR") == .init(amount: nil, currency: "USD", isNow: false))
+        network.answer("/chart/SHRE", .failure(.offline))
+        await #expect(throws: MarketError.offline) { try await workspace.price(of: share, on: today, in: "EUR") }
+
+        workspace.showSample()
+        #expect(try await workspace.price(of: coin, on: today, in: "EUR")?.currency == "EUR")
+        #expect(try await workspace.price(of: share, on: today, in: "EUR") == nil)
+        workspace.close()
+    }
+
+    @Test func coinChartsAreInTheMainCurrency() async throws {
+        network.quote("BTC-USD", 60_000, type: "CRYPTOCURRENCY")
+        network.quote("EURUSD=X", 1.2, type: "CURRENCY")
+        let workspace = workspace()
+        let coin = Instrument(assetClass: .crypto, symbol: "BTC", name: "Bitcoin", currency: "USD", quoteSymbol: "BTC-USD")
+        workspace.edit { library in
+            let account = Account(name: "Wallet", kind: .crypto, currency: "EUR")
+            library.upsert(account)
+            library.upsert(coin)
+            library.upsert(
+                Transaction(
+                    accountID: account.id, instrumentID: coin.id, kind: .buy, date: Date(timeIntervalSince1970: 1_759_900_000), quantity: 1,
+                    price: 45_000, currency: "EUR"))
+        }
+        try await eventually("prices and rates arrive") {
+            workspace.portfolio.holdings.first?.priceCurrency == "EUR" && workspace.portfolio.holdings[0].priceSource == .live
+                && workspace.pricePoints(coin, .all).count > 1
+        }
+        #expect(close(workspace.pricePoints(coin, .all).last?.price, workspace.portfolio.holdings[0].price ?? 0))
+        #expect(close(workspace.portfolio.holdings[0].price, 50_000))
         workspace.close()
     }
 

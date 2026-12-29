@@ -190,7 +190,7 @@ public struct Portfolio: Sendable {
             holding.priceCurrency = history.currency
             holding.priceDate = last.day.noon
             holding.priceSource = .close
-        } else if instrument.quoteSymbol == nil, let manual = instrument.latestManualPrice {
+        } else if instrument.isPricedByHand, let manual = instrument.latestManualPrice, manual.date >= position.lastTrade?.date ?? .distantPast {
             holding.price = manual.price.doubleValue
             holding.priceDate = manual.date
             holding.priceSource = .manual
@@ -203,6 +203,13 @@ public struct Portfolio: Sendable {
             holding.priceCurrency = trade.currency
             holding.priceDate = trade.date
             holding.priceSource = .lastTrade
+        }
+
+        let shown = instrument.shownCurrency(own: base)
+        if instrument.assetClass == .crypto, let price = holding.price, let rate = converter.rate(from: holding.priceCurrency, to: shown) {
+            holding.price = price * rate
+            holding.priceCurrency = shown
+            previousClose = previousClose.map { $0 * rate }
         }
 
         if let price = holding.price, let rate = converter.rate(from: holding.priceCurrency, to: base) {

@@ -73,6 +73,19 @@ public struct MarketClient: Sendable {
         return Listing(try YahooFeed.chart(from: try await get("query1.finance.yahoo.com", "/v8/finance/chart/" + symbol, items), now: now))
     }
 
+    /// An exchange rate that is needed before the daily rates have arrived. Pass nil for the newest one.
+    func rate(from source: String, to target: String, on day: Day?) async throws -> Double? {
+        guard let from = try await perEuro(source, on: day), let to = try await perEuro(target, on: day), from > 0 else { return nil }
+        return to / from
+    }
+
+    private func perEuro(_ code: String, on day: Day?) async throws -> Double? {
+        if code == "EUR" { return 1 }
+        let listing = try await listing("EUR\(code)=X", since: day)
+        guard let day else { return listing.quote.price }
+        return listing.history.close(onOrBefore: day)
+    }
+
     public func search(_ text: String) async throws -> [SearchResult] {
         let items = [
             URLQueryItem(name: "q", value: text), URLQueryItem(name: "quotesCount", value: "12"), URLQueryItem(name: "newsCount", value: "0"),

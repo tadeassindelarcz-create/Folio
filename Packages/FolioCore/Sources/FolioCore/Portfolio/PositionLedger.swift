@@ -30,8 +30,9 @@ public struct Position: Identifiable, Sendable {
     /// What was paid for the units still held, fees included.
     public var cost: Double = 0
     public var accounts: [UUID: Share] = [:]
-    /// Average price paid per unit, without fees, in the instrument's own currency.
+    /// Average price paid per unit, without fees, in `priceCurrency`.
     public var averagePrice: Double?
+    public var priceCurrency: String
     public var realizedGain: Double = 0
     /// Dividends after tax.
     public var income: Double = 0
@@ -48,7 +49,10 @@ public struct Position: Identifiable, Sendable {
 
     public var id: UUID { instrumentID }
 
-    init(instrumentID: UUID) { self.instrumentID = instrumentID }
+    init(instrumentID: UUID, priceCurrency: String) {
+        self.instrumentID = instrumentID
+        self.priceCurrency = priceCurrency
+    }
 }
 
 /// Works out positions from transactions.
@@ -84,7 +88,7 @@ private struct InstrumentBook {
     struct Lot {
         var quantity: Decimal
         var cost: Double
-        /// Price paid without fees, in the instrument's currency.
+        /// Price paid without fees, in the currency that the position's prices are in.
         var paid: Double
         var isEstimated = false
     }
@@ -154,7 +158,7 @@ private struct InstrumentBook {
         self.converter = converter
         self.base = base
         self.method = method
-        position = Position(instrumentID: instrument.id)
+        position = Position(instrumentID: instrument.id, priceCurrency: instrument.shownCurrency(own: base))
     }
 
     mutating func run(_ transactions: [Transaction]) {
@@ -253,11 +257,15 @@ private struct InstrumentBook {
                 quantity: transaction.quantity, cost: value(gross + transaction.fee, transaction.currency, day),
                 paid: paid(transaction, day), isEstimated: transaction.price == nil && gross != 0)
         }
-        var price: Double?
-        if let symbol = instrument.quoteSymbol { price = converter.prices.histories[symbol]?.close(onOrBefore: day) }
-        let paid = (price ?? position.lastTrade?.value ?? 0) * transaction.quantity.doubleValue
+        var price = position.lastTrade.map { (value: $0.value, currency: $0.currency) }
+        if let history = instrument.quoteSymbol.flatMap({ converter.prices.histories[$0] }), let close = history.close(onOrBefore: day) {
+            price = (close, history.currency)
+        }
+        let worth = (price?.value ?? 0) * transaction.quantity.doubleValue
+        let currency = price?.currency ?? base
         return Lot(
-            quantity: transaction.quantity, cost: value(paid, instrument.currency, day), paid: paid, isEstimated: true)
+            quantity: transaction.quantity, cost: value(worth, currency, day),
+            paid: worth * (converter.rate(from: currency, to: position.priceCurrency, on: day) ?? 0), isEstimated: true)
     }
 
     private mutating func split(_ transaction: Transaction, _ account: UUID) {
@@ -295,10 +303,10 @@ private struct InstrumentBook {
 
     private func paid(_ transaction: Transaction, _ day: Day) -> Double {
         let code = transaction.priceCurrency ?? transaction.currency
-        if let price = transaction.price, code == instrument.currency { return (price * transaction.quantity).doubleValue }
+        if let price = transaction.price, code == position.priceCurrency { return (price * transaction.quantity).doubleValue }
         let (amount, currency) = transaction.grossAmount.map { ($0, transaction.currency) }
             ?? (transaction.price.map { $0 * transaction.quantity } ?? 0, code)
-        return amount.doubleValue * (converter.rate(from: currency, to: instrument.currency, on: day) ?? 0)
+        return amount.doubleValue * (converter.rate(from: currency, to: position.priceCurrency, on: day) ?? 0)
     }
 
     /// Records dates, the last trade price and the state at the end of the day.

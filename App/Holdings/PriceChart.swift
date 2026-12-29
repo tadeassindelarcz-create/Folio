@@ -41,13 +41,13 @@ struct PriceChart: View {
             ContentUnavailableView(
                 "No price history", systemImage: "chart.line.uptrend.xyaxis",
                 description: Text(
-                    holding.priceSource == .manual ? "Prices you enter by hand add up to a chart." : "It appears once the price service has answered."))
+                    holding.instrument.isPricedByHand ? "Prices you enter by hand add up to a chart." : "It appears once the price service has answered."))
         }
     }
 
-    /// The average is in the instrument's currency and on today's scale, so it only fits a chart in the same one.
+    /// The average only fits a chart that is in the same currency.
     private var averagePrice: Double? {
-        holding.priceCurrency == holding.instrument.currency && holding.position.quantity > 0 ? holding.position.averagePrice : nil
+        holding.priceCurrency == holding.position.priceCurrency && holding.position.quantity > 0 ? holding.position.averagePrice : nil
     }
 
     private func trades(_ points: [Point]) -> [Trade] {

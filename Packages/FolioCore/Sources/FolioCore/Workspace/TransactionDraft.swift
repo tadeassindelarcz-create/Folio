@@ -13,7 +13,12 @@ public struct TransactionDraft: Equatable, Sendable {
         case split
     }
 
-    public var kind: Transaction.Kind = .buy
+    public var kind: Transaction.Kind = .buy {
+        didSet {
+            // A deposit is in the account's currency. A trade starts out in the one that its price is in.
+            if needsInstrument, !Self.needsInstrument(oldValue) { currency = priceCurrency }
+        }
+    }
     public var accountID: UUID?
     public var instrument: Instrument?
     public var date: Date
@@ -33,11 +38,11 @@ public struct TransactionDraft: Equatable, Sendable {
 
     public init(kind: Transaction.Kind = .buy, instrument: Instrument? = nil, accountID: UUID? = nil, currency: String, date: Date = Date()) {
         self.kind = kind
-        self.instrument = instrument
         self.accountID = accountID
         self.date = date
-        priceCurrency = instrument?.currency ?? currency
-        self.currency = instrument?.currency ?? currency
+        priceCurrency = currency
+        self.currency = currency
+        if let instrument { choose(instrument, own: currency) }
     }
 
     public init(_ transaction: Transaction, instrument: Instrument?) {
@@ -61,6 +66,13 @@ public struct TransactionDraft: Equatable, Sendable {
         amount = Self.shape(of: transaction.kind) == .money || priceCurrency != currency ? transaction.grossAmount : nil
     }
 
+    /// Sets the investment and the currency it is paid in, which for coins is the user's own.
+    public mutating func choose(_ instrument: Instrument, own: String) {
+        self.instrument = instrument
+        priceCurrency = instrument.shownCurrency(own: own)
+        currency = priceCurrency
+    }
+
     public var isNew: Bool { original == nil }
     public var shape: Shape { Self.shape(of: kind) }
 
@@ -73,7 +85,9 @@ public struct TransactionDraft: Equatable, Sendable {
         }
     }
 
-    public var needsInstrument: Bool { shape != .money || kind == .dividend }
+    public var needsInstrument: Bool { Self.needsInstrument(kind) }
+
+    private static func needsInstrument(_ kind: Transaction.Kind) -> Bool { shape(of: kind) != .money || kind == .dividend }
 
     /// True when the price is in one currency and the money moved in another.
     public var isPaidInAnotherCurrency: Bool { shape == .trade && priceCurrency != currency }

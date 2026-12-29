@@ -190,6 +190,15 @@ func yahooMessage(
         #expect(converter.rate(from: "GEL", to: "EUR") == nil)
         #expect(converter.rate(from: "GEL", to: "GEL") == 1)
     }
+
+    @Test func knowsWhetherTheFullHistoryIsThere() {
+        let day = Day(year: 2025, month: 1, day: 3)
+        var table = RateTable()
+        table.merge(daily: ["USD": DaySeries([(Day(year: 2015, month: 1, day: 2), 1.2), (day, 1.03)])])
+        #expect(table.lastBankDay == nil)
+        table.merge(daily: ["USD": DaySeries([(Day(year: 1999, month: 1, day: 4), 1.18)])])
+        #expect(table.lastBankDay == day)
+    }
 }
 
 // MARK: - Engine
@@ -205,6 +214,7 @@ final class FakeNetwork: MarketTransport, @unchecked Sendable {
     func answer(_ part: String, _ result: Result<String, MarketError>) {
         lock.withLock { answers[part] = result.map { Data($0.utf8) } }
     }
+    func answer(_ part: String, _ data: Data) { lock.withLock { answers[part] = .success(data) } }
     func quote(_ symbol: String, _ price: Double, currency: String = "USD", type: String = "EQUITY") {
         answer("/chart/\(symbol)?", .success("""
             {"chart":{"result":[{"meta":{"currency":"\(currency)","symbol":"\(symbol)","instrumentType":"\(type)","regularMarketPrice":\(price),"regularMarketTime":1760000000},
@@ -371,6 +381,32 @@ private actor Listener {
         try await eventually("the unknown symbol is reported") { await listener.unknown == ["NOPE"] }
         #expect(await listener.quotes["AAPL"]?.previousClose == 199)
         #expect(await listener.statuses.contains(.polling))
+        await engine.stop()
+    }
+
+    @Test func yahooStandsInForTheCentralBank() async throws {
+        let network = FakeNetwork()
+        network.quote("EURUSD=X", 1.2, type: "CURRENCY")
+        let (engine, listener) = await start(network, demand(live: []))
+        try await eventually("Yahoo's rate arrives") { await listener.daily["USD"]?.last?.value == 1.2 }
+        await engine.stop()
+    }
+
+    @Test func aRareCurrencyThatIsAddedLaterIsLoadedAtOnce() async throws {
+        let network = FakeNetwork()
+        network.quote("EURUAH=X", 48, type: "CURRENCY")
+        network.answer("eurofxref-hist", archive([("eurofxref-hist.csv", "Date,USD,CZK,\n2025-01-03,1.03,25.17,\n1999-01-04,1.18,35.1,\n")]))
+        let engine = MarketEngine(client: MarketClient(transport: network, spacing: .zero), timing: .quick)
+        let listener = Listener()
+        Task { await listener.follow(engine) }
+        var demand = demand(live: [])
+        await engine.update(demand)
+        try await eventually("the bank answers") { await listener.daily["USD"]?.days.count == 2 }
+        demand.currencies.insert("UAH")
+        await engine.update(demand)
+        try await eventually("the new currency arrives") { await listener.daily["UAH"]?.last?.value == 48 }
+        #expect(network.asked.count { $0.contains("eurofxref") } == 1)
+        #expect(!network.asked.contains { $0.contains("EURUSD") })
         await engine.stop()
     }
 

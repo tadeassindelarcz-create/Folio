@@ -8,20 +8,18 @@ struct TransactionEditor: View {
     @State private var draft: TransactionDraft
     /// Used when there is no account yet, or when the user wants another one.
     @State private var newAccount: Account
-    @State private var suggestion: Suggestion?
+    @State private var suggestion: Workspace.KnownPrice?
     /// False until the price service has said which currency a new listing trades in.
     @State private var knowsCurrency = true
     @State private var lastAdded: String?
-
-    private struct Suggestion: Equatable {
-        var price: Decimal
-        var isNow: Bool
-    }
 
     /// What a suggested price depends on.
     private struct Moment: Equatable {
         var symbol: String?
         var day: Day
+        /// Only for coins, which trade in every currency.
+        var currency: String?
+        var isWanted: Bool
     }
 
     init(draft: TransactionDraft) {
@@ -38,6 +36,13 @@ struct TransactionEditor: View {
         !draft.needsInstrument && library.account(draft.accountID)?.cashPolicy != .followsTransactions
     }
     private var isNewInstrument: Bool { draft.instrument.map { library.instrument($0.id) == nil } ?? false }
+    private var isCoin: Bool { draft.instrument?.assetClass == .crypto }
+    private var ownCurrency: String { library.account(draft.accountID)?.currency ?? state.workspace.baseCurrency }
+    private var moment: Moment {
+        Moment(
+            symbol: draft.instrument?.quoteSymbol, day: Day(draft.date), currency: isCoin ? draft.priceCurrency : nil,
+            isWanted: draft.shape == .trade || draft.kind == .reward)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,9 +70,9 @@ struct TransactionEditor: View {
             footer
         }
         .frame(width: 520, height: 600)
-        .task(id: Moment(symbol: draft.instrument?.quoteSymbol, day: Day(draft.date))) { await suggestPrice() }
-        .onChange(of: draft.kind) { if !draft.needsInstrument { useAccountCurrency() } }
-        .onChange(of: draft.accountID) { if !draft.needsInstrument { useAccountCurrency() } }
+        .task(id: moment) { await suggestPrice() }
+        .onChange(of: draft.kind) { if !draft.needsInstrument { draft.currency = ownCurrency } }
+        .onChange(of: draft.accountID) { followAccount() }
     }
 
     // MARK: Fields
@@ -132,12 +137,12 @@ struct TransactionEditor: View {
 
     @ViewBuilder private func priceFields(title: String) -> some View {
         AmountField(title: title, value: $draft.price, code: draft.priceCurrency).accessibilityIdentifier("price")
-        if let suggestion, draft.price != suggestion.price {
+        if let suggestion, let price = suggestion.amount, draft.price != price {
             LabeledContent(suggestion.isNow ? "Price now" : "Closing price on that day") {
-                Button("Use \(Format.price(suggestion.price.doubleValue, draft.priceCurrency))") { draft.price = suggestion.price }
+                Button("Use \(Format.price(price.doubleValue, suggestion.currency))") { draft.price = price }
             }
         }
-        if !knowsCurrency {
+        if isCoin || !knowsCurrency {
             CurrencyPicker(title: "Price currency", code: priceCurrency)
         }
     }
@@ -197,9 +202,8 @@ struct TransactionEditor: View {
         Binding(
             get: { draft.isPaidInAnotherCurrency },
             set: { isOn in
-                let account = library.account(draft.accountID)?.currency ?? state.workspace.baseCurrency
                 draft.amount = nil
-                draft.currency = isOn ? [account, state.workspace.baseCurrency, "EUR", "USD"].first { $0 != draft.priceCurrency }! : draft.priceCurrency
+                draft.currency = isOn ? [ownCurrency, state.workspace.baseCurrency, "EUR", "USD"].first { $0 != draft.priceCurrency }! : draft.priceCurrency
             })
     }
 
@@ -208,51 +212,36 @@ struct TransactionEditor: View {
     // MARK: Actions
 
     private func pick(_ instrument: Instrument) {
-        draft.instrument = instrument
-        draft.priceCurrency = instrument.currency
-        draft.currency = instrument.currency
+        draft.choose(instrument, own: ownCurrency)
         if newAccount.name.isEmpty { newAccount.kind = instrument.assetClass == .crypto ? .crypto : .brokerage }
         knowsCurrency = true
     }
 
-    private func useAccountCurrency() {
-        if let account = library.account(draft.accountID) { draft.currency = account.currency }
+    private func followAccount() {
+        if !draft.needsInstrument {
+            draft.currency = ownCurrency
+        } else if draft.isNew, isCoin, draft.price == nil, let coin = draft.instrument {
+            draft.choose(coin, own: ownCurrency)
+        }
     }
 
     /// Moves a new investment, and what is paid for it, to the currency that it trades in.
     private func usePriceCurrency(_ code: String) {
         if !draft.isPaidInAnotherCurrency { draft.currency = code }
         draft.priceCurrency = code
-        if isNewInstrument { draft.instrument?.currency = code }
+        if isNewInstrument, !isCoin { draft.instrument?.currency = code }
     }
 
     /// Offers the price of the chosen day, so that it does not have to be looked up elsewhere.
     private func suggestPrice() async {
         suggestion = nil
-        guard draft.shape == .trade || draft.kind == .reward, let instrument = draft.instrument, let symbol = instrument.quoteSymbol else { return }
-        let workspace = state.workspace
-        let day = Day(draft.date)
-        let isToday = day == Day(Date())
-
-        if let history = workspace.prices.histories[symbol], history.currency == draft.priceCurrency {
-            if isToday, let quote = workspace.prices.quotes[symbol] {
-                suggestion = Suggestion(price: Decimal(measured: quote.price), isNow: true)
-                return
-            }
-            if let first = history.closes.first, first.day <= day, let price = history.close(onOrBefore: day) {
-                suggestion = Suggestion(price: Decimal(measured: price), isNow: false)
-                return
-            }
-        }
-        guard !workspace.isSample else { return }
+        guard moment.isWanted, let instrument = draft.instrument else { return }
         do {
-            let listing = try await workspace.client.listing(symbol, since: day)
+            guard let known = try await state.workspace.price(of: instrument, on: Day(draft.date), in: draft.priceCurrency) else { return }
             guard !Task.isCancelled, draft.instrument?.id == instrument.id else { return }
-            if isNewInstrument { usePriceCurrency(listing.quote.currency) }
+            if isNewInstrument, !isCoin { usePriceCurrency(known.currency) }
             knowsCurrency = true
-            guard draft.priceCurrency == listing.quote.currency else { return }
-            let price = isToday ? listing.quote.price : listing.history.close(onOrBefore: day)
-            suggestion = price.map { Suggestion(price: Decimal(measured: $0), isNow: isToday) }
+            if known.currency == draft.priceCurrency { suggestion = known }
         } catch {
             // Without an answer the user says which currency the price is in.
             if !Task.isCancelled, isNewInstrument { knowsCurrency = false }
@@ -276,7 +265,7 @@ struct TransactionEditor: View {
     }
 
     private func startOver() {
-        draft = TransactionDraft(kind: draft.kind, accountID: draft.accountID, currency: state.workspace.baseCurrency, date: draft.date)
+        draft = TransactionDraft(kind: draft.kind, accountID: draft.accountID, currency: ownCurrency, date: draft.date)
         newAccount = Account(name: "", kind: .brokerage, currency: state.workspace.baseCurrency)
     }
 }

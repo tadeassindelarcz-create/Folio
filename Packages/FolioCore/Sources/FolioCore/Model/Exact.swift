@@ -83,3 +83,12 @@ extension Decimal {
 
     public var magnitudeValue: Decimal { self < 0 ? -self : self }
 }
+
+extension Double {
+    /// How many decimals a price needs: two, or enough for four digits that matter when it is below one.
+    public var priceDecimals: Int {
+        let size = abs(self)
+        guard size > 0, size < 1 else { return 2 }
+        return min(max(2, 3 - Int(log10(size).rounded(.down))), 12)
+    }
+}

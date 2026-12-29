@@ -273,7 +273,7 @@ struct InstrumentMatcher {
             instruments[index].name = ref.name
         }
         if instruments[index].assetClass == .stock, let better = ref.assetClass { instruments[index].assetClass = better }
-        if instruments[index].quoteSymbol == nil, instruments[index].manualPrices.isEmpty {
+        if instruments[index].quoteSymbol == nil, !instruments[index].isPricedByHand {
             instruments[index].quoteSymbol = Self.quoteSymbol(ref)
         }
     }

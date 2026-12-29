@@ -45,12 +45,13 @@ public struct Instrument: Codable, Identifiable, Hashable, Sendable {
     /// What the price feed calls it, such as "VWCE.DE" or "BTC-USD". Nil until it is matched.
     public var quoteSymbol: String?
     public var exchange: String?
-    /// Prices typed in by hand, for funds that no feed covers. Used only when `quoteSymbol` is nil.
+    /// True for funds and pensions that no price feed covers. The user enters what they are worth.
+    public var isPricedByHand: Bool
     public var manualPrices: [ManualPrice]
 
     public init(
         id: UUID = UUID(), assetClass: AssetClass, symbol: String, name: String, isin: String? = nil,
-        currency: String, quoteSymbol: String? = nil, exchange: String? = nil, manualPrices: [ManualPrice] = []
+        currency: String, quoteSymbol: String? = nil, exchange: String? = nil, isPricedByHand: Bool = false, manualPrices: [ManualPrice] = []
     ) {
         self.id = id
         self.assetClass = assetClass
@@ -60,8 +61,12 @@ public struct Instrument: Codable, Identifiable, Hashable, Sendable {
         self.currency = currency
         self.quoteSymbol = quoteSymbol
         self.exchange = exchange
+        self.isPricedByHand = isPricedByHand
         self.manualPrices = manualPrices
     }
 
     public var latestManualPrice: ManualPrice? { manualPrices.max { $0.date < $1.date } }
+
+    /// The currency that prices are shown in. Coins trade in every currency, so theirs is the user's own.
+    public func shownCurrency(own: String) -> String { assetClass == .crypto ? own : currency }
 }

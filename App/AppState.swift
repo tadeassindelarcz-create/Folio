@@ -131,7 +131,8 @@ final class AppState {
             let last = workspace.library.transactions.max { $0.date < $1.date }?.accountID
             chosen = accounts.first { $0.id == last }?.id ?? accounts.first?.id
         }
-        sheet = .transaction(TransactionDraft(instrument: instrument, accountID: chosen, currency: workspace.baseCurrency))
+        let currency = workspace.library.account(chosen)?.currency ?? workspace.baseCurrency
+        sheet = .transaction(TransactionDraft(instrument: instrument, accountID: chosen, currency: currency))
     }
 
     func addAccount() {

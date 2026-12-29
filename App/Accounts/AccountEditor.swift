@@ -23,7 +23,7 @@ struct AccountEditor: View {
                 }
                 TextField("Bank or broker", text: $account.institution, prompt: Text("Optional"))
                 CurrencyPicker(title: "Currency", code: $account.currency, others: [state.workspace.baseCurrency])
-                if isNew { AmountField(title: "Balance now", value: $balance, code: account.currency) }
+                if isNew { AmountField(title: "Balance now", value: $balance, code: account.currency).accessibilityIdentifier("amount") }
             }
             .formStyle(.grouped)
             Divider()

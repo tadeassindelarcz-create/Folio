@@ -21,7 +21,7 @@ struct InstrumentEditor: View {
 
     init(instrument: Instrument) {
         _instrument = State(initialValue: instrument)
-        _source = State(initialValue: instrument.quoteSymbol == nil && !instrument.manualPrices.isEmpty ? .byHand : .market)
+        _source = State(initialValue: instrument.isPricedByHand ? .byHand : .market)
         _lines = State(
             initialValue: instrument.manualPrices.sorted { $0.date > $1.date }.map { PriceLine(date: $0.date, price: $0.price) })
         _isSearching = State(initialValue: instrument.quoteSymbol == nil)
@@ -136,21 +136,20 @@ struct InstrumentEditor: View {
 
     private var canSave: Bool {
         guard !instrument.name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
-        return source == .market || (lines.contains { $0.price != nil } && lines.allSatisfy { ($0.price ?? 0) >= 0 })
+        return source == .market || lines.allSatisfy { ($0.price ?? 0) >= 0 }
     }
 
     private func save() {
         var result = instrument
         result.name = result.name.trimmingCharacters(in: .whitespaces)
         result.symbol = result.symbol.trimmingCharacters(in: .whitespaces)
+        result.isPricedByHand = source == .byHand
         if source == .byHand {
             result.quoteSymbol = nil
             result.exchange = nil
             result.manualPrices = lines.compactMap { line in
                 line.price.map { Instrument.ManualPrice(date: PickedDate.moment(for: line.date), price: $0) }
             }.sorted { $0.date < $1.date }
-        } else {
-            result.manualPrices = []
         }
         state.edit("Edit Investment") { $0.upsert(result) }
         dismiss()

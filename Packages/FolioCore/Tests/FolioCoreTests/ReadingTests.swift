@@ -137,3 +137,10 @@ import Testing
         }
     }
 }
+
+@Suite struct PriceDecimalsTests {
+    @Test(arguments: [(96_850.0, 2), (1.0, 2), (0.0, 2), (0.5123, 4), (0.05, 5), (0.000_012_34, 8), (-0.5, 4), (1e-15, 12)])
+    func smallPricesKeepTheirDigits(price: Double, decimals: Int) {
+        #expect(price.priceDecimals == decimals)
+    }
+}

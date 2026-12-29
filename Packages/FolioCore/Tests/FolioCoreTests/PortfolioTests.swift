@@ -314,7 +314,7 @@ func close(_ a: Double?, _ b: Double, within tolerance: Double = 0.000_001) -> B
     @Test func withoutAFeedOtherPricesAreUsed() throws {
         var world = World()
         let pension = Instrument(
-            assetClass: .fund, symbol: "", name: "Pension fund", currency: "EUR",
+            assetClass: .fund, symbol: "", name: "Pension fund", currency: "EUR", isPricedByHand: true,
             manualPrices: [.init(date: World.start.noon, price: 2), .init(date: World.start.advanced(by: 9).noon, price: 3)])
         world.library.instruments.append(pension)
         world.add(.buy, pension, day: 1, "100", amount: "200")
@@ -322,6 +322,28 @@ func close(_ a: Double?, _ b: Double, within tolerance: Double = 0.000_001) -> B
         let holdings = world.portfolio.holdings
         #expect(holdings.map { $0.value ?? 0 } == [1000, 300])
         #expect(holdings.map(\.priceSource) == [.lastTrade, .manual])
+
+        // A purchase after the last price by hand knows better.
+        world.add(.buy, pension, day: 20, "100", amount: "400", price: "4")
+        #expect(world.portfolio.holdings.first { $0.id == pension.id }?.value == 800)
+        let values = world.history(days: 21).map { $0.investments - 1000 }
+        #expect(values == Array(repeating: 200, count: 8) + Array(repeating: 300, count: 11) + [800, 800])
+    }
+
+    @Test func coinsArePricedInTheMainCurrency() throws {
+        var world = World()
+        world.add(.buy, world.coin, day: 1, "0.5", amount: "20000", price: "40000", in: world.wallet)
+        world.prices.quotes["BTC-USD"] = Quote(price: 60000, currency: "USD", previousClose: 50000, time: Date())
+        world.rates.setLive("USD", perEuro: 1.2)
+        let holding = try #require(world.portfolio.holdings.first)
+        #expect(close(holding.price, 50000))
+        #expect(holding.priceCurrency == "EUR")
+        #expect(close(holding.position.averagePrice, 40000))
+        #expect(holding.position.priceCurrency == "EUR")
+        #expect(close(holding.value, 25000))
+        #expect(close(holding.dayChangeRatio, 0.2))
+        world.base = "CZK"
+        #expect(close(try world.position(world.coin).averagePrice, 1_000_000))
     }
 
     @Test func soldHoldingsMoveToTheClosedList() throws {

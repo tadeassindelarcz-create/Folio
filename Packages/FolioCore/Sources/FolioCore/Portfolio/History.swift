@@ -41,7 +41,7 @@ public enum PortfolioHistory {
         for instrument in library.instruments {
             guard let steps = positions.steps[instrument.id], let start = steps.first?.day else { continue }
             let history = instrument.quoteSymbol.flatMap { converter.prices.histories[$0] }
-            let manual = instrument.quoteSymbol == nil ? instrument.manualPrices.sorted { $0.date < $1.date } : []
+            let manual = instrument.isPricedByHand ? instrument.manualPrices.sorted { $0.date < $1.date } : []
             var next = 0
             var current = steps[0]
             for day in start...max(start, today) {
@@ -58,7 +58,7 @@ public enum PortfolioHistory {
                 var price: (value: Double, currency: String)?
                 if let history, let close = history.close(onOrBefore: day) {
                     price = (close, history.currency)
-                } else if let known = manual.last(where: { Day($0.date) <= day }) {
+                } else if let known = manual.last(where: { Day($0.date) <= day }), known.date >= current.tradePrice?.date ?? .distantPast {
                     price = (known.price.doubleValue, instrument.currency)
                 } else if let trade = current.tradePrice {
                     price = (trade.value, trade.currency)

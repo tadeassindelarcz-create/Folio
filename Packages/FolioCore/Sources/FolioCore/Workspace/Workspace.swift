@@ -173,18 +173,15 @@ public final class Workspace {
     }
 
     public func replace(with new: Library) {
+        let before = library
         library = new
         for (id, listing) in listings { adopt(listing, for: id) }
-        unmatched.formIntersection(library.instruments.filter(needsPrice).map(\.id))
+        // A corrected ticker or ISIN is worth another try.
+        unmatched = unmatched.filter { id in library.instrument(id).map { needsPrice($0) && $0 == before.instrument(id) } ?? false }
         recalculate()
         scheduleSave()
         updateDemand()
         matchInstruments()
-    }
-
-    public func addSplit(_ split: MissingSplit) -> Library? {
-        guard let instrument = library.instrument(split.instrumentID) else { return nil }
-        return edit { $0.transactions += split.transactions(currency: instrument.currency) }
     }
 
     public func ignoreSplit(_ split: MissingSplit) {
@@ -287,8 +284,8 @@ public final class Workspace {
     // MARK: Matching with price services
 
     private func needsPrice(_ instrument: Instrument) -> Bool {
-        guard let symbol = instrument.quoteSymbol else { return instrument.manualPrices.isEmpty }
-        return unknownSymbols.contains(symbol)
+        if instrument.isPricedByHand { return false }
+        return instrument.quoteSymbol.map(unknownSymbols.contains) ?? true
     }
 
     /// Looks for a price for every investment that has none yet.
@@ -297,6 +294,7 @@ public final class Workspace {
         let open = library.instruments.filter { needsPrice($0) && !unmatched.contains($0.id) }
         guard !open.isEmpty else { return }
         matching = Task {
+            var isDone = true
             for instrument in open {
                 do {
                     var wanted = instrument
@@ -305,6 +303,7 @@ public final class Workspace {
                     let listing = try await client.resolve(wanted, trades: trades)
                     guard !Task.isCancelled else { break }
                     if let listing {
+                        unknownSymbols.remove(listing.symbol)
                         listings[instrument.id] = listing
                         prices.histories[listing.symbol] = listing.history
                         prices.quotes[listing.symbol] = listing.quote
@@ -317,10 +316,13 @@ public final class Workspace {
                     }
                 } catch {
                     // No connection, or the service wants a pause. The next change of status tries again.
+                    isDone = false
                     break
                 }
             }
             matching = nil
+            // More may have been added in the meantime.
+            if isDone, !Task.isCancelled { matchInstruments() }
         }
     }
 
@@ -406,19 +408,72 @@ public final class Workspace {
 
     /// Daily prices of one investment, on today's scale when its shares were split.
     public func pricePoints(_ instrument: Instrument, _ range: ChartRange) -> [(day: Day, price: Double)] {
+        let start = range.start(before: Day(Date())) ?? Day(.distantPast)
+        let shown = instrument.shownCurrency(own: baseCurrency)
         guard let symbol = instrument.quoteSymbol, let history = prices.histories[symbol] else {
-            let start = range.start(before: Day(Date())) ?? Day(.distantPast)
-            return instrument.manualPrices.map { (Day($0.date), $0.price.doubleValue) }.filter { $0.0 >= start }.sorted { $0.0 < $1.0 }
+            let hasNoFeed = instrument.isPricedByHand || unmatched.contains(instrument.id)
+            return hasNoFeed ? knownPrices(instrument, in: shown).filter { $0.day >= start } : []
         }
-        let today = Day(Date())
-        let start = range.start(before: today) ?? Day(.distantPast)
-        var points = zip(history.closes.days, history.closes.values).filter { $0.0 >= start }.map { (day: $0, price: $1) }
+        var points = zip(history.closes.days, history.closes.values).filter { $0.0 >= start }.map { (day: $0, price: $1) }.thinned(to: 400)
+        let converter = converter
+        func convert(_ price: Double, _ day: Day?) -> Double {
+            instrument.assetClass == .crypto ? price * (converter.rate(from: history.currency, to: shown, on: day) ?? 1) : price
+        }
+        for index in points.indices { points[index].price = convert(points[index].price, points[index].day) }
         if let quote = prices.quotes[symbol], quote.currency == history.currency {
             let day = Day(quote.time)
             if points.last?.day == day { points.removeLast() }
-            if points.last.map({ $0.day < day }) ?? true { points.append((day, quote.price)) }
+            if points.last.map({ $0.day < day }) ?? true { points.append((day, convert(quote.price, nil))) }
         }
-        return points.thinned(to: 400)
+        return points
+    }
+
+    /// Without a price feed, what was paid and what was entered by hand still make a chart.
+    private func knownPrices(_ instrument: Instrument, in currency: String) -> [(day: Day, price: Double)] {
+        var known: [Day: Double] = [:]
+        func add(_ price: Decimal, _ code: String, _ date: Date) {
+            let day = Day(date)
+            if let rate = rate(from: code, to: currency, on: day) { known[day] = price.doubleValue * rate }
+        }
+        for transaction in library.transactions where transaction.instrumentID == instrument.id && (transaction.kind == .buy || transaction.kind == .sell) {
+            if let price = transaction.price { add(price, transaction.priceCurrency ?? transaction.currency, transaction.date) }
+        }
+        for manual in instrument.isPricedByHand ? instrument.manualPrices : [] { add(manual.price, instrument.currency, manual.date) }
+        return known.map { (day: $0.key, price: $0.value) }.sorted { $0.day < $1.day }
+    }
+
+    public struct KnownPrice: Equatable, Sendable {
+        /// Nil when the investment did not trade yet on that day.
+        public var amount: Decimal?
+        public var currency: String
+        /// False for the closing price of an earlier day.
+        public var isNow: Bool
+    }
+
+    /// What one unit cost on a day, to offer it while a trade is typed in. Nil when no service was asked or could say.
+    ///
+    /// Coins trade in every currency, so their price is given in `currency`. Others say what they trade in.
+    public func price(of instrument: Instrument, on day: Day, in currency: String) async throws -> KnownPrice? {
+        guard let symbol = instrument.quoteSymbol else { return nil }
+        let isNow = day >= Day(Date())
+        var price: Double?
+        var unit: String
+        if isNow, let quote = prices.quotes[symbol] {
+            (price, unit) = (quote.price, quote.currency)
+        } else if !isNow, let history = prices.histories[symbol], let first = history.closes.first, first.day <= day {
+            (price, unit) = (history.close(onOrBefore: day), history.currency)
+        } else {
+            guard !isSample else { return nil }
+            let listing = try await client.listing(symbol, since: day)
+            (price, unit) = (isNow ? listing.quote.price : listing.history.close(onOrBefore: day), listing.quote.currency)
+        }
+        if instrument.assetClass == .crypto, unit != currency {
+            var rate = rate(from: unit, to: currency, on: isNow ? nil : day)
+            if rate == nil, !isSample { rate = try await client.rate(from: unit, to: currency, on: isNow ? nil : day) }
+            guard let rate else { return nil }
+            (price, unit) = (price.map { $0 * rate }, currency)
+        }
+        return KnownPrice(amount: price.map { Decimal(measured: $0).rounded($0.priceDecimals) }, currency: unit, isNow: isNow)
     }
 
     // MARK: Accounts

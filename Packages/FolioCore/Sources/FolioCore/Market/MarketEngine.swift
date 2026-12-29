@@ -51,7 +51,9 @@ public actor MarketEngine {
     /// How the feed counts each symbol, such as "GBp" for pence.
     private var units: [String: String] = [:]
     private var unknown: Set<String> = []
-    private var ratesFetched: Date?
+    /// When the daily rates of each currency were loaded, whoever they came from.
+    private var ratesFetched: [String: Date] = [:]
+    private var bankAnswered: Date?
     private var lastRateDay: Day?
 
     private var streams: [Stream: Task<Void, Never>] = [:]
@@ -81,7 +83,7 @@ public actor MarketEngine {
     public func seed(prices: PriceBook, rates: RateTable) {
         latest = prices.quotes
         histories = prices.histories.compactMapValues { history in history.closes.first.map { ($0.day, history.fetched) } }
-        lastRateDay = rates.lastDay
+        lastRateDay = rates.lastBankDay
     }
 
     public func update(_ new: MarketDemand) {
@@ -255,21 +257,32 @@ public actor MarketEngine {
     }
 
     private func loadRates() async {
-        guard !demand.currencies.isEmpty else { return }
         let now = Date()
-        if let ratesFetched, now.timeIntervalSince(ratesFetched) < 6 * 3600 { return }
-        if let asked = lastAsked["rates"], now.timeIntervalSince(asked) < timing.pollWithoutStream { return }
-        lastAsked["rates"] = now
-        let isRecent = lastRateDay.map { $0.distance(to: Day(now)) < 80 } ?? false
-        guard let rates = await attempt({ try await self.client.dailyRates(full: !isRecent) }) else { return }
-        ratesFetched = now
-        lastRateDay = rates["USD"]?.last?.day ?? lastRateDay
-        output.yield(.dailyRates(rates))
+        func isRecent(_ date: Date?, _ hours: Double) -> Bool { date.map { now.timeIntervalSince($0) < hours * 3600 } ?? false }
 
-        // The central bank covers about thirty currencies. Yahoo has the rest.
-        for code in demand.currencies.sorted() where rates[code] == nil {
-            guard !Task.isCancelled, let listing = await attempt({ try await self.client.listing("EUR\(code)=X", since: Day(year: 2015, month: 1, day: 1)) })
-            else { continue }
+        if !demand.currencies.isEmpty, !isRecent(bankAnswered, 6), !isRecent(lastAsked["rates"], timing.pollWithoutStream / 3600) {
+            lastAsked["rates"] = now
+            let hasHistory = lastRateDay.map { $0.distance(to: Day(now)) < 80 } ?? false
+            if let rates = await attempt({ try await self.client.dailyRates(full: !hasHistory) }) {
+                bankAnswered = now
+                lastRateDay = rates["USD"]?.last?.day ?? lastRateDay
+                for code in rates.keys { ratesFetched[code] = now }
+                output.yield(.dailyRates(rates))
+            }
+        }
+
+        // The central bank covers about thirty currencies. Yahoo has the rest, and all of them when the bank is out of reach.
+        for code in demand.currencies.sorted() where !isRecent(ratesFetched[code], 6) && !isRecent(lastAsked["rate:" + code], 1) {
+            guard !Task.isCancelled, !isPaused else { return }
+            lastAsked["rate:" + code] = now
+            guard let listing = await attempt({ try await self.client.listing("EUR\(code)=X", since: Day(year: 2015, month: 1, day: 1)) }) else {
+                if lastFailed || isPaused || Task.isCancelled {
+                    lastAsked["rate:" + code] = nil
+                    return
+                }
+                continue
+            }
+            ratesFetched[code] = now
             output.yield(.dailyRates([code: listing.history.closes]))
         }
     }
