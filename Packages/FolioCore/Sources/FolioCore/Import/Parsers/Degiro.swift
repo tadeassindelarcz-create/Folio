@@ -57,41 +57,82 @@ struct DegiroTransactionsParser: StatementParser {
         return statement
     }
 
-    /// A trade in the PDF: date, time, product, ISIN, exchange, sometimes a venue, quantity, and then
-    /// price, local value, value, rate, fees and total. Older files write "EUR 30,00", newer ones "30,00 EUR".
+    /// A trade in the PDF: date, time, product, ISIN, exchange, sometimes a venue, and then the figures.
     private func parsePDF(_ lines: [String]) -> ParsedStatement? {
         guard lines.contains(where: { $0.uppercased().contains("DEGIRO") }) else { return nil }
         let trades = lines.enumerated().compactMap { index, line in
             line.wholeMatch(
-                of: /(\d{2}-\d{2}-\d{4}) (\d{2}:\d{2}) (.+?) ([A-Z]{2}[A-Z0-9]{9}\d) ([A-Z]{3}) (?:[A-Z0-9]{4} )?(-?[\d.,]+) ((?:[A-Z]{3} )?-?[\d.,]+ .+)/)
+                of: /(\d{2}-\d{2}-\d{4}) (\d{2}:\d{2}) (.+?) ([A-Z]{2}[A-Z0-9]{9}\d) ([A-Z]{3}) (?:\d*[A-Z][A-Z0-9]* )?(-?\d.*)/)
                 .map { (row: index + 1, match: $0) }
         }
         guard !trades.isEmpty else { return nil }
 
         var statement = ParsedStatement(source: .degiro)
-        let mark = LooseNumber.detectMark(in: trades.flatMap { $0.match.7.split(separator: " ").map(String.init) })
-        let headerCurrency = lines.lazy.compactMap { $0.firstMatch(of: /(?:Value|Total|Wert|Gesamt|Hodnota|Celkem|Totaal) ([A-Z]{3})\b/) }
-            .map { String($0.1) }.first(where: Currency.isFiat)
+        let mark = LooseNumber.detectMark(in: trades.flatMap { $0.match.6.split(separator: " ").map(String.init) })
+        // Some layouts name the account's currency only in the title: "Value EUR", "Gesamt CHF", "locale CHF".
+        let titles = /(?:Value|Total|Wert|Gesamt|Valor|Valore|Totale|Montant|locale|Hodnota|Celkem|Waarde|Totaal|Suma|Razem) ([A-Z]{3})\b/
+        let headerCurrency = lines.lazy.compactMap { $0.firstMatch(of: titles) }.map { String($0.1) }.first(where: Currency.isFiat)
 
         for (row, match) in trades {
-            let money = amounts(in: String(match.7), mark: mark)
-            guard let when = StatementDate.parse("\(match.1) \(match.2)", order: .dayFirst), money.count >= 3,
-                let units = LooseNumber.parse(String(match.6), mark: mark), units != 0
-            else { continue }
+            guard let when = StatementDate.parse("\(match.1) \(match.2)", order: .dayFirst),
+                let figures = figures(in: String(match.6), mark: mark), figures.units != 0
+            else {
+                statement.skip(row, String(match.3), "Incomplete row")
+                continue
+            }
+            let money = figures.money
             add(
-                to: &statement, date: when, product: String(match.3), isin: String(match.4), exchange: String(match.5),
-                units: units, price: money[0].value, priceCurrency: Currency.normalize(money[0].currency ?? "EUR"),
-                value: money[2].value, total: money.last?.value, currency: money[2].currency ?? headerCurrency, reference: nil, row: row)
+                to: &statement, date: when, product: name(String(match.3), continuedIn: lines[row...]), isin: String(match.4),
+                exchange: String(match.5), units: figures.units, price: money[0].value,
+                priceCurrency: Currency.normalize(money[0].currency ?? "EUR"), value: money[2].value, total: money.last?.value,
+                currency: money[2].currency ?? headerCurrency, reference: nil, row: row)
         }
         return statement
     }
 
-    private func amounts(in text: String, mark: DecimalMark?) -> [LooseNumber.Money] {
+    /// Long product names run on into the next lines, in capitals like the first part.
+    private func name(_ start: String, continuedIn lines: ArraySlice<String>) -> String {
+        let rest = lines.prefix(2).prefix { line in
+            line == line.uppercased() && line.contains(where: \.isLetter) && line.prefixMatch(of: /\d{2}-\d{2}-\d{4}/) == nil
+        }
+        return ([start] + rest).joined(separator: " ")
+    }
+
+    /// Quantity, then price, local value, value, rate, fees and total.
+    private struct Figures {
+        var units: Decimal
+        var money: [LooseNumber.Money]
+
+        /// How far the quantity times the price is from the local value.
+        var mismatch: Decimal { (units.magnitudeValue * money[0].value - money[1].value.magnitudeValue).magnitudeValue }
+    }
+
+    /// Reads "16 64,82 USD -1.037,12 USD …" and, in older files, "-3 EUR 65,00 EUR 195,00 …". Some languages
+    /// leave a space between thousands. "2 587,90 EUR -1 175,80 EUR" could then start with 2 or with 2587, so
+    /// the reading whose quantity and price give the value is the right one.
+    private func figures(in text: String, mark: DecimalMark?) -> Figures? {
         let words = text.split(separator: " ").map(String.init)
-        let codeFirst = words.first?.first?.isLetter ?? false
+        guard let code = words.firstIndex(where: { $0.contains(where: \.isLetter) }), code > 0 else { return nil }
+        func number(_ part: ArraySlice<String>) -> Decimal? {
+            let whole = joiningThousands(part)
+            return whole.count == 1 ? LooseNumber.parse(whole[0], mark: mark) : nil
+        }
+
+        var readings: [Figures] = []
+        if let units = number(words[..<code]) {
+            readings.append(Figures(units: units, money: amounts(in: words[code...], codeFirst: true, mark: mark)))
+        }
+        for split in 1..<code where number(words[split..<code]) != nil {
+            guard let units = number(words[..<split]) else { continue }
+            readings.append(Figures(units: units, money: amounts(in: words[split...], codeFirst: false, mark: mark)))
+        }
+        return readings.filter { $0.money.count >= 3 }.min { $0.mismatch < $1.mismatch }
+    }
+
+    private func amounts(in words: ArraySlice<String>, codeFirst: Bool, mark: DecimalMark?) -> [LooseNumber.Money] {
         var result: [LooseNumber.Money] = []
         var pending: String?
-        for word in words {
+        for word in joiningThousands(words) {
             if let value = LooseNumber.parse(word, mark: mark) {
                 result.append(.init(value: value, currency: pending))
                 pending = nil
@@ -104,12 +145,25 @@ struct DegiroTransactionsParser: StatementParser {
         return result
     }
 
+    /// Puts "-1" and "175,80" back together.
+    private func joiningThousands(_ words: ArraySlice<String>) -> [String] {
+        words.reduce(into: []) { result, word in
+            if let last = result.last, last.wholeMatch(of: /-?\d{1,3}(?: \d{3})*/) != nil,
+                word.wholeMatch(of: /\d{3}(?:[.,]\d+)?/) != nil {
+                result[result.count - 1] = last + " " + word
+            } else {
+                result.append(word)
+            }
+        }
+    }
+
     private func add(
         to statement: inout ParsedStatement, date: StatementDate.Value, product: String, isin: String, exchange: String,
         units: Decimal, price: Decimal?, priceCurrency: (code: String, scale: Decimal), value: Decimal?, total: Decimal?,
         currency: String?, reference: String?, row: Int
     ) {
-        guard exchange != "ERX" else {
+        // Options are named after their strike and expiry: "MTS C20.00 19MAR21".
+        guard exchange != "ERX", product.firstMatch(of: /\ [CP]\d+\.\d+ \d{2}[A-Z]{3}\d{2}/) == nil else {
             statement.skip(row, product, "Options and futures are not supported")
             return
         }
@@ -141,19 +195,21 @@ struct DegiroAccountParser: StatementParser {
     func parse(_ document: StatementDocument) throws -> ParsedStatement? {
         if document.format == .pdf { return parsePDF(document.lines) }
         for sheet in document.sheets {
-            // Date, time, value date, product, ISIN, description, rate, change, –, balance, –, order
+            // Date, time, value date (not in old files), product, ISIN, description, rate, change, –, balance, –, order
             guard let index = sheet.rows.prefix(10).firstIndex(where: { row in
-                (11...13).contains(row.count) && HeaderText.fold(row[4]) == "isin" && row[8].isEmpty && row[10].isEmpty
+                guard row.count >= 10, let isin = row.prefix(5).firstIndex(where: { HeaderText.fold($0) == "isin" }) else { return false }
+                return isin >= 3 && row.count > isin + 6 && row[isin + 4].isEmpty && row[isin + 6].isEmpty
             }) else { continue }
             let table = Table(sheet: sheet, headerRow: index)
-            let mark = LooseNumber.detectMark(in: table.samples([8, 10]))
+            let isin = table.header.firstIndex(of: "isin")!
+            let mark = LooseNumber.detectMark(in: table.samples([isin + 4, isin + 6]))
             var statement = Self.empty
             for row in table.rows {
                 guard let when = StatementDate.parse("\(row[0]) \(row[1])", order: .dayFirst) else { continue }
                 add(
-                    to: &statement, date: when, product: row[3], isin: row[4], text: row[5],
-                    change: LooseNumber.parse(row[8], mark: mark), changeCurrency: row[7],
-                    balance: LooseNumber.parse(row[10], mark: mark), balanceCurrency: row[9], row: row.number)
+                    to: &statement, date: when, product: row[isin - 1], isin: row[isin], text: row[isin + 1],
+                    change: LooseNumber.parse(row[isin + 4], mark: mark), changeCurrency: row[isin + 3],
+                    balance: LooseNumber.parse(row[isin + 6], mark: mark), balanceCurrency: row[isin + 5], row: row.number)
             }
             return statement
         }
@@ -161,13 +217,12 @@ struct DegiroAccountParser: StatementParser {
     }
 
     /// `22-03-2021 07:39 19-03-2021 MANULIFE FINANCIAL COR CA56501R1064 Dividend CAD 18.20 CAD 13.65`
+    ///
+    /// Old files have no value date, and some languages leave a space between thousands.
     private func parsePDF(_ lines: [String]) -> ParsedStatement? {
         guard lines.contains(where: { $0.uppercased().contains("DEGIRO") }) else { return nil }
-        let matches = lines.enumerated().compactMap { index, line in
-            line.wholeMatch(
-                of: /(\d{2}-\d{2}-\d{4} \d{2}:\d{2}) \d{2}-\d{2}-\d{4} (.*?)(?: ([A-Z]{3}) (-?[\d.,]+))? ([A-Z]{3}) (-?[\d.,]+)/)
-                .map { (row: index + 1, match: $0) }
-        }
+        let row = /(\d{2}-\d{2}-\d{4} \d{2}:\d{2})(?: \d{2}-\d{2}-\d{4})? (.*?)(?: ([A-Z]{3}) (-?\d[\d.,'’]*(?: \d{3}(?:[.,]\d+)?)*))? ([A-Z]{3}) (-?\d[\d.,'’]*(?: \d{3}(?:[.,]\d+)?)*)/
+        let matches = lines.enumerated().compactMap { index, line in line.wholeMatch(of: row).map { (row: index + 1, match: $0) } }
         guard !matches.isEmpty else { return nil }
         let mark = LooseNumber.detectMark(in: matches.map { String($0.match.6) })
         var statement = Self.empty
@@ -208,16 +263,25 @@ struct DegiroAccountParser: StatementParser {
                 currency: entry.currency)
         }
         func mentions(_ words: [String]) -> Bool { words.contains(where: folded.contains) }
+        guard !mentions(["transaktionsgebuhr", "transactiekosten", "transaction fee"]) else { return }
+        let isTax = mentions(["tax", "belasting", "steuer", "impot", "impuest", "impost", "retenc", "ritenuta", "podatek", "skat", "taks", "stamp duty"])
+            || folded.split(separator: " ").contains("dan")
 
-        if mentions(["divid", "dywidend"]) {
-            let isTax = mentions(["tax", "belasting", "steuer", "impot", "impuesto", "ritenuta", "podatek", " dan", "imposto"])
+        // "Buy 5 Taxi Corp@12 EUR" is no tax, and only trades have figures in their text.
+        if mentions(["divid", "dywidend"]) || isTax && entry.instrument != nil && !folded.contains(where: \.isNumber) {
             entry.kind = isTax ? .tax : .dividend
             entry.amount = isTax ? -change : change
+        } else if mentions(["kapitalruckzahlung", "return of capital", "capital return"]) {
+            entry.amount = change
+            entry.note = text
+        } else if mentions(["fondsausschuttung", "fund distribution"]) {
+            // The money market fund that cash used to sit in.
+            (entry.kind, entry.amount, entry.instrument) = (.interest, change, nil)
         } else if entry.instrument == nil, mentions(["interest", "rente", "zins", "interet", "interes", "urok", "odsetki", "juros"]) {
             entry.kind = .interest
             entry.amount = change
-        } else if entry.instrument == nil,
-            mentions(["fee", "kosten", "gebuhr", "frais", "comision", "costi", "poplatek", "oplata", "comissao"]) {
+        } else if mentions(["adr gdr"]) || entry.instrument == nil
+            && mentions(["fee", "kosten", "gebuhr", "frais", "comision", "costi", "poplatek", "oplata", "comissao", "handelsmodalit", "einrichtung von"]) {
             entry.kind = .fee
             entry.amount = -change
             entry.note = text

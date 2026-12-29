@@ -333,6 +333,39 @@ import Testing
         #expect(statement.skipped.count == 1)
     }
 
+    @Test func transactionsPDFWithSpacesBetweenThousands() throws {
+        let statement = try parsePDF("""
+            DEGIRO Bank
+            d'exécution locale CHF change conversion
+            12-03-2025 10:32 HERMES INTERNATIONAL FR0000052292 EPA XPAR 2 612,5000 EUR -1 225,00 EUR -1 150,20 1,0650 -2,88 -4,60 -1 157,68
+            13-03-2025 10:32 ISHARES CORE MSCI IE00B4L5Y983 XET XETA 1 250 101,2000 EUR -126 500,00 EUR -118 779,34 1,0650 -296,95 -3,00 -119 079,29
+            WORLD UCITS ETF
+            14-03-2025 15:37 COCA-COLA CO US1912161007 NYS 2048 5,00 USD 10 240,00 USD 9 012,40 CHF 1,1362 -0,71 CHF 9 011,69 CHF
+            14-03-2025 15:38 COCA-COLA CO US1912161007 NYS 1 0,00 USD 0,00 USD 0,00 CHF 1,1362 0,00 CHF
+            17-03-2025 11:02 MTS C20.00 19MAR25 ES0A01980291 MEF XMRV 2 0,90 EUR -180,00 EUR -180,00 EUR -3,00 EUR -183,00 EUR
+            """)
+        #expect(statement.entries.map(\.quantity) == [2, 1250, 2048, 1])
+        #expect(statement.entries.map(\.price) == [d("612.5"), d("101.2"), 5, 0])
+        #expect(statement.entries.map(\.amount) == [d("1150.2"), d("118779.34"), d("9012.4"), 0])
+        #expect(statement.entries.map(\.fee) == [d("7.48"), d("299.95"), d("0.71"), 0])
+        #expect(Set(statement.entries.map(\.currency)) == ["CHF"])
+        #expect(statement.entries[1].instrument?.name == "iShares Core MSCI World UCITS ETF")
+        #expect(statement.entries[1].instrument?.assetClass == .etf)
+        #expect(statement.skipped.map(\.reason) == ["Options and futures are not supported"])
+    }
+
+    @Test func transactionsPDFWithSwissNumbers() throws {
+        let statement = try parsePDF("""
+            DEGIRO Bank
+            26-08-2025 17:55 NESTLE SA CH0038863350 SWX XSWX 1'200 98.5000 CHF -118'200.00 CHF -118'200.00 CHF -5.00 CHF -118'205.00 CHF
+            27-08-2025 17:55 APPLE INC US0378331005 NDQ -5 100 USD 500.00 USD 410.25 CHF 1.2188 -0.96 CHF 409.29 CHF
+            """)
+        #expect(statement.entries.map(\.quantity) == [1200, 5])
+        #expect(statement.entries.map(\.price) == [d("98.5"), 100])
+        #expect(statement.entries.map(\.amount) == [118_200, d("410.25")])
+        #expect(statement.entries.map(\.fee) == [5, d("0.96")])
+    }
+
     @Test func accountCSV() throws {
         let statement = try parse("""
             Datum,Tijd,Valutadatum,Product,ISIN,Omschrijving,FX,Mutatie,,Saldo,,Order Id
@@ -360,6 +393,35 @@ import Testing
         #expect(statement.entries.count == 2)
         #expect(statement.balances.contains { $0.currency == "EUR" && $0.amount == d("210.47") })
         #expect(statement.balances.contains { $0.currency == "USD" && $0.amount == d("39.10") })
+    }
+
+    @Test func accountPDFWithoutValueDates() throws {
+        let statement = try parsePDF("""
+            DEGIRO B.V.
+            Datum Uhrzeit Produkt ISIN Beschreibung FX Änderung Saldo
+            08-06-2017 11:58 COCA-COLA CO US1912161007 Transaktionsgebühr EUR -2,00 EUR 3 835,49
+            08-06-2017 11:58 COCA-COLA CO US1912161007 Kauf 10 zu je 41,5 USD -415,00 USD -415,00
+            07-06-2017 07:04 COCA-COLA CO US1912161007 ADR/GDR Weitergabegebühr USD -0,04 USD 1 204,96
+            06-06-2017 07:04 COCA-COLA CO US1912161007 Dividendensteuer USD -180,75 USD 1 205,00
+            06-06-2017 07:04 COCA-COLA CO US1912161007 Dividende USD 1 205,00 USD 1 385,75
+            05-06-2017 07:04 TELEFONICA ES0178430E18 Spanish Transaction Tax EUR -1,20 EUR 3 837,49
+            02-06-2017 00:00 Einrichtung von EUR -2,50 EUR 3 838,69
+            Handelsmodalitäten
+            01-06-2017 00:00 Flatex Interest EUR -0,25 EUR 3 841,19
+            """)
+        #expect(statement.kinds == [.interest, .fee, .tax, .tax, .dividend, .fee])
+        #expect(statement.entries.map(\.amount) == [d("-0.25"), d("2.5"), d("1.2"), d("180.75"), 1205, d("0.04")])
+        #expect(statement.balances.last { $0.currency == "EUR" }?.amount == d("3835.49"))
+    }
+
+    @Test func accountCSVWithoutValueDates() throws {
+        let statement = try parse("""
+            Datum,Tijd,Product,ISIN,Omschrijving,FX,Mutatie,,Saldo,,Order Id
+            05-03-2018,07:00,COCA-COLA CO,US1912161007,Dividend,,USD,"9,70",USD,"8,24",
+            """)
+        #expect(statement.source == .degiroAccount)
+        #expect(try statement.first(.dividend).amount == d("9.7"))
+        #expect(statement.balances.map(\.amount) == [d("8.24")])
     }
 }
 

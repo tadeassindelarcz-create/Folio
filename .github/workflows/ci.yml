@@ -35,6 +35,7 @@ jobs:
         run: swift test --package-path Packages/FolioCore
 
       - name: Build the app
+        id: app
         if: ${{ !cancelled() }}
         run: >
           xcodebuild build-for-testing -quiet -project Folio.xcodeproj -scheme Folio
@@ -42,6 +43,7 @@ jobs:
 
       # The interface tests use sample data and no network.
       - name: Test the app
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: >
           xcodebuild test-without-building -project Folio.xcodeproj -scheme Folio
           -destination 'platform=macOS' -derivedDataPath build -resultBundlePath Results.xcresult

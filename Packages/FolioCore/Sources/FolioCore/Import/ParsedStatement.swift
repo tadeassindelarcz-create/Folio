@@ -233,7 +233,8 @@ extension String {
         guard self == uppercased(), contains(where: \.isLetter) else { return self }
         return components(separatedBy: " ").map { word in
             if word == "ISHARES" { return "iShares" }
-            let isCode = word.contains { $0.isNumber || $0 == "&" } || word.count == 1 || Self.keptUppercase.contains(word)
+            let isCode = word.dropLast().contains { $0.isNumber || $0 == "&" || $0 == "." } || word.last?.isNumber ?? false
+                || word.count == 1 || Self.keptUppercase.contains(word)
             return isCode ? word : word.capitalized
         }.joined(separator: " ")
     }

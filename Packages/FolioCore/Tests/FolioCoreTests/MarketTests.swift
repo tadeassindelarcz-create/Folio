@@ -206,15 +206,16 @@ func yahooMessage(
 /// Plays the part of the price services.
 final class FakeNetwork: MarketTransport, @unchecked Sendable {
     private let lock = NSLock()
-    private var answers: [String: Result<Data, MarketError>] = [:]
+    private var answers: [(part: String, result: Result<Data, MarketError>)] = []
     private var requests: [String] = []
     private var sockets: [FakeSocket] = []
     var refusesSockets = false
 
+    /// The newest answer that fits an address is the one it gets.
     func answer(_ part: String, _ result: Result<String, MarketError>) {
-        lock.withLock { answers[part] = result.map { Data($0.utf8) } }
+        lock.withLock { answers.append((part, result.map { Data($0.utf8) })) }
     }
-    func answer(_ part: String, _ data: Data) { lock.withLock { answers[part] = .success(data) } }
+    func answer(_ part: String, _ data: Data) { lock.withLock { answers.append((part, .success(data))) } }
     func quote(_ symbol: String, _ price: Double, currency: String = "USD", type: String = "EQUITY") {
         answer("/chart/\(symbol)?", .success("""
             {"chart":{"result":[{"meta":{"currency":"\(currency)","symbol":"\(symbol)","instrumentType":"\(type)","regularMarketPrice":\(price),"regularMarketTime":1760000000},
@@ -227,7 +228,7 @@ final class FakeNetwork: MarketTransport, @unchecked Sendable {
     func get(_ url: URL) async throws -> Data {
         try lock.withLock {
             requests.append(url.absoluteString)
-            let match = answers.first { url.absoluteString.contains($0.key) }?.value
+            let match = answers.last { url.absoluteString.contains($0.part) }?.result
             return try (match ?? .failure(.unknownSymbol)).get()
         }
     }
