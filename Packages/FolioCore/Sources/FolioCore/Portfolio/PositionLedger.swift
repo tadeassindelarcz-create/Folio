@@ -89,11 +89,63 @@ private struct InstrumentBook {
         var isEstimated = false
     }
 
+    /// The units in one account, with running totals so that long histories stay quick.
+    struct Bag {
+        private(set) var lots: [Lot] = []
+        private(set) var quantity = Decimal(0)
+        private(set) var cost = 0.0
+
+        /// With average cost the single purchases do not matter, so they become one.
+        mutating func add(_ lot: Lot, merging: Bool) {
+            quantity += lot.quantity
+            cost += lot.cost
+            guard merging, !lots.isEmpty else {
+                lots.append(lot)
+                return
+            }
+            lots[0].quantity += lot.quantity
+            lots[0].cost += lot.cost
+            lots[0].paid += lot.paid
+            lots[0].isEstimated = lots[0].isEstimated || lot.isEstimated
+        }
+
+        /// Takes units from the oldest purchases first. `wanted` is at most `quantity`.
+        mutating func take(_ wanted: Decimal) -> (cost: Double, paid: Double) {
+            var taken = (cost: 0.0, paid: 0.0)
+            var open = wanted
+            while open > 0, let first = lots.first {
+                let part = first.quantity <= open ? 1 : (open / first.quantity).doubleValue
+                taken.cost += first.cost * part
+                taken.paid += first.paid * part
+                if first.quantity <= open {
+                    open -= first.quantity
+                    lots.removeFirst()
+                } else {
+                    lots[0].quantity -= open
+                    lots[0].cost -= first.cost * part
+                    lots[0].paid -= first.paid * part
+                    open = 0
+                }
+            }
+            quantity -= wanted
+            cost = lots.isEmpty ? 0 : cost - taken.cost
+            return taken
+        }
+
+        mutating func rescale(to after: Decimal) {
+            let before = quantity
+            for index in lots.indices { lots[index].quantity = (lots[index].quantity * after / before).rounded(12) }
+            // Rounding must not create or lose units.
+            lots[lots.count - 1].quantity += after - lots.reduce(Decimal(0)) { $0 + $1.quantity }
+            quantity = after
+        }
+    }
+
     let instrument: Instrument
     let converter: Converter
     let base: String
     let method: CostMethod
-    var lots: [UUID: [Lot]] = [:]
+    var bags: [UUID: Bag] = [:]
     var position: Position
     var steps: [PositionLedger.Step] = []
 
@@ -151,11 +203,11 @@ private struct InstrumentBook {
         case .buy:
             let gross = transaction.grossAmount ?? 0
             let cost = value(gross + transaction.fee + transaction.tax, transaction.currency, day)
-            lots[account, default: []].append(Lot(quantity: transaction.quantity, cost: cost, paid: paid(transaction, day)))
+            add(Lot(quantity: transaction.quantity, cost: cost, paid: paid(transaction, day)), to: account)
         case .reward:
-            lots[account, default: []].append(Lot(quantity: transaction.quantity, cost: 0, paid: 0))
+            add(Lot(quantity: transaction.quantity, cost: 0, paid: 0), to: account)
         case .transferIn:
-            lots[account, default: []].append(arrival(transaction, day))
+            add(arrival(transaction, day), to: account)
         case .sell:
             let removed = remove(transaction.quantity, from: account)
             let held = transaction.quantity == 0 ? 1 : 1 - (removed.missing / transaction.quantity).doubleValue
@@ -186,7 +238,12 @@ private struct InstrumentBook {
         position.missingUnits += removed.missing
         var lot = Lot(quantity: move.in.quantity, cost: removed.cost, paid: removed.paid, isEstimated: removed.isEstimated)
         if removed.missing >= move.out.quantity { lot = arrival(move.in, Day(move.in.date)) }
-        lots[move.in.accountID, default: []].append(lot)
+        add(lot, to: move.in.accountID)
+    }
+
+    private mutating func add(_ lot: Lot, to account: UUID) {
+        guard lot.quantity > 0 else { return }
+        bags[account, default: Bag()].add(lot, merging: method == .average)
     }
 
     /// Units from outside. Their cost is what the statement says they were worth, else the market price.
@@ -204,71 +261,22 @@ private struct InstrumentBook {
     }
 
     private mutating func split(_ transaction: Transaction, _ account: UUID) {
-        guard var held = lots[account] else { return }
-        let before = held.reduce(Decimal(0)) { $0 + $1.quantity }
-        guard before > 0 else { return }
+        guard let before = bags[account]?.quantity, before > 0 else { return }
         let after = transaction.splitRatio.map { before * $0 } ?? before + transaction.quantity
-        guard after > 0 else {
-            lots[account] = []
-            return
-        }
-        for index in held.indices { held[index].quantity = (held[index].quantity * after / before).rounded(12) }
-        // Rounding must not create or lose units.
-        held[held.count - 1].quantity += after - held.reduce(Decimal(0)) { $0 + $1.quantity }
-        lots[account] = held
+        if after > 0 { bags[account]!.rescale(to: after) } else { bags[account] = nil }
     }
 
     private mutating func remove(
         _ quantity: Decimal, from account: UUID
     ) -> (cost: Double, paid: Double, missing: Decimal, isEstimated: Bool) {
-        var held = lots[account] ?? []
-        let total = held.reduce(Decimal(0)) { $0 + $1.quantity }
-        let taken = min(quantity, total)
+        let taken = min(quantity, bags[account]?.quantity ?? 0)
         // Statements round, so a sale can come out a hair larger than what was bought.
         let shortfall = quantity - taken
         let missing = shortfall <= quantity / 100_000 ? 0 : shortfall
         guard taken > 0 else { return (0, 0, missing, false) }
-
-        var cost = 0.0
-        var paid = 0.0
-        let isEstimated = held.contains(where: \.isEstimated)
-        if taken == total {
-            cost = held.reduce(0) { $0 + $1.cost }
-            paid = held.reduce(0) { $0 + $1.paid }
-            held = []
-        } else {
-            switch method {
-            case .average:
-                let part = (taken / total).doubleValue
-                let quantityLeft = total - taken
-                cost = held.reduce(0) { $0 + $1.cost } * part
-                paid = held.reduce(0) { $0 + $1.paid } * part
-                let left = Lot(
-                    quantity: quantityLeft, cost: held.reduce(0) { $0 + $1.cost } - cost,
-                    paid: held.reduce(0) { $0 + $1.paid } - paid, isEstimated: isEstimated)
-                held = [left]
-            case .firstIn:
-                var open = taken
-                while open > 0, let first = held.first {
-                    if first.quantity <= open {
-                        cost += first.cost
-                        paid += first.paid
-                        open -= first.quantity
-                        held.removeFirst()
-                    } else {
-                        let part = (open / first.quantity).doubleValue
-                        cost += first.cost * part
-                        paid += first.paid * part
-                        held[0].quantity -= open
-                        held[0].cost -= first.cost * part
-                        held[0].paid -= first.paid * part
-                        open = 0
-                    }
-                }
-            }
-        }
-        lots[account] = held
-        return (cost, paid, missing, isEstimated)
+        let isEstimated = bags[account]!.lots.contains(where: \.isEstimated)
+        let value = bags[account]!.take(taken)
+        return (value.cost, value.paid, missing, isEstimated)
     }
 
     /// Converts to the main currency at the rate of that day.
@@ -306,23 +314,20 @@ private struct InstrumentBook {
                     value: (amount / transaction.quantity).doubleValue, currency: transaction.currency, date: transaction.date)
             }
         }
-        let all = lots.values.joined()
         let step = PositionLedger.Step(
-            day: Day(transaction.date), quantity: all.reduce(Decimal(0)) { $0 + $1.quantity }.doubleValue,
-            cost: all.reduce(0) { $0 + $1.cost }, earned: position.realizedGain + position.income - position.fees,
+            day: Day(transaction.date), quantity: bags.values.reduce(Decimal(0)) { $0 + $1.quantity }.doubleValue,
+            cost: bags.values.reduce(0) { $0 + $1.cost }, earned: position.realizedGain + position.income - position.fees,
             tradePrice: position.lastTrade)
         if steps.last?.day == step.day { steps[steps.count - 1] = step } else { steps.append(step) }
     }
 
     private mutating func finish() {
-        for (account, held) in lots {
-            let quantity = held.reduce(Decimal(0)) { $0 + $1.quantity }
-            guard quantity != 0 else { continue }
-            position.accounts[account] = .init(quantity: quantity, cost: held.reduce(0) { $0 + $1.cost })
+        for (account, bag) in bags where bag.quantity != 0 {
+            position.accounts[account] = .init(quantity: bag.quantity, cost: bag.cost)
         }
-        let all = lots.values.joined()
-        position.quantity = all.reduce(Decimal(0)) { $0 + $1.quantity }
-        position.cost = all.reduce(0) { $0 + $1.cost }
+        let all = bags.values.flatMap(\.lots)
+        position.quantity = bags.values.reduce(Decimal(0)) { $0 + $1.quantity }
+        position.cost = bags.values.reduce(0) { $0 + $1.cost }
         position.isCostEstimated = all.contains { $0.isEstimated && $0.quantity > 0 }
         if position.quantity > 0 {
             let paid = all.reduce(0) { $0 + $1.paid }

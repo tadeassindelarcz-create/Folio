@@ -195,9 +195,9 @@ final class FakeNetwork: MarketTransport, @unchecked Sendable {
     func answer(_ part: String, _ result: Result<String, MarketError>) {
         lock.withLock { answers[part] = result.map { Data($0.utf8) } }
     }
-    func quote(_ symbol: String, _ price: Double, currency: String = "USD") {
+    func quote(_ symbol: String, _ price: Double, currency: String = "USD", type: String = "EQUITY") {
         answer("/chart/\(symbol)?", .success("""
-            {"chart":{"result":[{"meta":{"currency":"\(currency)","symbol":"\(symbol)","regularMarketPrice":\(price),"regularMarketTime":1760000000},
+            {"chart":{"result":[{"meta":{"currency":"\(currency)","symbol":"\(symbol)","instrumentType":"\(type)","regularMarketPrice":\(price),"regularMarketTime":1760000000},
             "timestamp":[1759900000,1760000000],"indicators":{"quote":[{"close":[\(price - 1),\(price)]}]}}]}}
             """))
     }
