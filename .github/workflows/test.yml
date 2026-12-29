@@ -38,16 +38,16 @@ jobs:
           xcodebuild build-for-testing -quiet -project Folio.xcodeproj -scheme Folio
           -destination 'platform=macOS' -derivedDataPath build
 
+      - name: Run the app
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: scripts/test-running.sh
+
       # The interface tests use sample data and no network.
       - name: Test the app
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: >
           xcodebuild test-without-building -project Folio.xcodeproj -scheme Folio
           -destination 'platform=macOS' -derivedDataPath build -resultBundlePath Results.xcresult
-
-      - name: Open a statement from the Finder
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        run: scripts/test-opening.sh
 
       - name: Collect screenshots
         if: ${{ !cancelled() }}
