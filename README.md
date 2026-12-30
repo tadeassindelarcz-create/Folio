@@ -75,3 +75,7 @@ You need Xcode 26. Open `Folio.xcodeproj` and press Run.
 - `Packages/FolioCore` is everything else: reading statements, prices, totals and storage. It has no outside dependencies. Run its tests with `swift test --package-path Packages/FolioCore`.
 - `UITests` walks through the app with made-up data.
 - `scripts/make-dmg.sh` builds the download.
+
+## License
+
+[MIT](LICENSE). You may use, change and share the code, as long as you keep the license text with it.
