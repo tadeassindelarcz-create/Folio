@@ -10,9 +10,10 @@ failed=0
 # start <contents> [file]
 start() {
   since=$(date "+%Y-%m-%d %H:%M:%S")
+  began=$(date +%s)
   open --env "FOLIO_TEST=$1" -a "$app" "${@:2}"
   sleep 6
-  pid=$(pgrep -x Folio) || { echo "::error::Folio did not start"; exit 1; }
+  pid=$(pgrep -x Folio || true)
 }
 
 quit() {
@@ -24,7 +25,16 @@ entries() {
   sudo log show --start "$since" --style compact --predicate 'subsystem == "io.github.tadeassindelarcz-create.Folio"'
 }
 
+is_running() {
+  if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then return; fi
+  echo "::error::$1: Folio is not running"
+  scripts/diagnose.py crash "$began" || true
+  failed=1
+  return 1
+}
+
 expect_import() {
+  is_running "$1" || return 0
   for _ in $(seq 10); do
     if [[ "$(entries)" == *"Import on screen"* ]]; then echo "$1: passed"; return; fi
     sleep 2
@@ -39,6 +49,7 @@ processor_seconds() { ps -o time= -p "$pid" | awk -F: '{ for (i = 1; i <= NF; i+
 
 expect_light_work() {
   local before after share
+  is_running "$1" || return 0
   before=$(processor_seconds)
   sleep 10
   after=$(processor_seconds)
@@ -51,20 +62,12 @@ expect_light_work() {
   fi
 }
 
-# What the app is busy with.
 explain() {
   local report
   report=$(mktemp)
   sample "$pid" 4 -mayDie -file "$report" > /dev/null 2>&1 || true
-  echo "::group::Call stacks"
-  grep -E "\(in Folio" "$report" | sed 's/^[ +!:|]*//' | sort -rn | awk '!seen[$2 $3 $4]++' | cut -c1-220 | head -60 || true
-  echo "--"
-  head -700 "$report" | cut -c1-230
-  echo "--"
-  sed -n '/Sort by top of stack/,/Binary Images/p' "$report" | cut -c1-160 | head -50
-  echo "::endgroup::"
-  echo "::group::System messages"
-  sudo log show --start "$since" --style compact --predicate 'process == "Folio" AND (messageType == error OR messageType == fault)' | cut -c1-300 | tail -40 || true
+  echo "::group::What Folio does"
+  scripts/diagnose.py busy "$report" || true
   echo "::endgroup::"
 }
 

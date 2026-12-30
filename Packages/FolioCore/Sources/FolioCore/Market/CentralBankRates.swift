@@ -30,7 +30,7 @@ enum CentralBankRates {
         }
         let rates = zip(header, points).filter { !$0.0.isEmpty && !$0.1.isEmpty }.map { ($0.0, DaySeries($0.1)) }
         guard !rates.isEmpty else { throw MarketError.badResponse }
-        return Dictionary(uniqueKeysWithValues: rates)
+        return Dictionary(rates, uniquingKeysWith: { first, _ in first })
     }
 
     /// The last 90 days, as XML.

@@ -43,29 +43,38 @@ extension EnvironmentValues {
     @Entry var hidesAmounts = false
 }
 
-/// An amount that rolls to its new value and disappears when amounts are hidden.
+/// An amount that disappears when amounts are hidden.
 struct MoneyText: View {
     var value: Double?
     var currency: String
     var signed = false
+    /// Rolls the digits when the value changes. That is a lot of drawing, so it is for the one big number of a page.
+    var rolls = false
     @Environment(\.hidesAmounts) private var hidesAmounts
 
-    init(_ value: Double?, _ currency: String, signed: Bool = false) {
+    init(_ value: Double?, _ currency: String, signed: Bool = false, rolls: Bool = false) {
         self.value = value
         self.currency = currency
         self.signed = signed
+        self.rolls = rolls
     }
 
     var body: some View {
         if hidesAmounts {
             Text(Format.hidden).accessibilityLabel("Hidden amount")
         } else if let value {
-            Text(Format.money(value, currency, signed: signed))
-                .contentTransition(.numericText(value: value))
-                .animation(.snappy(duration: 0.3), value: value)
+            let text = Text(Format.money(value, currency, signed: signed))
+            if rolls { text.rolling(value) } else { text }
         } else {
             Text("–").foregroundStyle(.secondary).accessibilityLabel("Not known")
         }
+    }
+}
+
+extension View {
+    /// Lets the digits of a number roll to its next value.
+    func rolling(_ value: Double) -> some View {
+        contentTransition(.numericText(value: value)).animation(.snappy(duration: 0.3), value: value)
     }
 }
 

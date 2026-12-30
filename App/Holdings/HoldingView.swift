@@ -63,8 +63,7 @@ private struct HoldingPage: View {
             .font(.headline).foregroundStyle(.secondary)
             Text(holding.price.map { Format.price($0, holding.priceCurrency) } ?? "No price")
                 .font(.system(size: 40, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.5)
-                .contentTransition(.numericText(value: holding.price ?? 0))
-                .animation(.snappy(duration: 0.3), value: holding.price)
+                .rolling(holding.price ?? 0)
             HStack(spacing: 5) {
                 ChangeText(ratio: holding.dayChangeRatio, currency: currency)
                 if holding.dayChangeRatio != nil { Text("today").foregroundStyle(.secondary) }

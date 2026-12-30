@@ -29,7 +29,7 @@ public actor MarketEngine {
     public struct Timing: Sendable {
         public var heartbeat: Duration = .seconds(15)
         /// Prices are passed on in bundles, so that a busy market does not redraw the window all the time.
-        public var bundle: Duration = .milliseconds(400)
+        public var bundle: Duration = .seconds(1)
         public var retry: Duration = .seconds(2)
         public var longestRetry: Duration = .seconds(60)
         public var check: Duration = .seconds(30)
@@ -118,11 +118,7 @@ public actor MarketEngine {
 
     private var coins: [String: String] {
         // "BTC/USD" to "BTC-USD"
-        Dictionary(
-            demand.live.filter { $0.hasSuffix("-USD") }.map { symbol in
-                let coin = CryptoDirectory.coins.first { $0.quoteSymbol == symbol }?.symbol ?? String(symbol.dropLast(4))
-                return (KrakenFeed.pair(for: coin), symbol)
-            }, uniquingKeysWith: { first, _ in first })
+        Dictionary(uniqueKeysWithValues: demand.live.compactMap { symbol in KrakenFeed.pair(for: symbol).map { ($0, symbol) } })
     }
 
     private func restartStreams() {

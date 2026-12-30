@@ -102,10 +102,11 @@ public struct MarketClient: Sendable {
 
     // MARK: Matching
 
-    /// Finds the price feed for something a statement named only by ISIN or ticker.
+    /// Finds the price feed for something a statement named only by ISIN, ticker or name.
     ///
     /// The same letters can mean different companies in different places. A match therefore has to cost about
     /// the same on the day it was traded, and without a trade to compare it has to be in the right currency.
+    /// Many funds have the same name but another price, so a name alone is not enough.
     public func resolve(
         _ instrument: Instrument, trades: [Transaction], rates: RateTable = RateTable(), now: Date = Date()
     ) async throws -> Listing? {
@@ -113,16 +114,20 @@ public struct MarketClient: Sendable {
         let paid = trades.compactMap(\.tradePrice).max { $0.date < $1.date }
         // An ISIN names one share only, wherever it is listed.
         let certain = try await symbols(byISINOf: instrument)
+        var candidates = certain + (try await symbols(byTickerOf: instrument))
+        let hasOnlyName = candidates.isEmpty && instrument.symbol.isEmpty && !instrument.name.isEmpty
+        if hasOnlyName { candidates = try await search(instrument.name).map(\.quoteSymbol) }
         var seen: Set<String> = []
         var fallback: Listing?
-        for symbol in (certain + (try await symbols(byTickerOf: instrument))).filter({ seen.insert($0).inserted }).prefix(8) {
+        for symbol in candidates.filter({ seen.insert($0).inserted }).prefix(8) {
             let listing: Listing
             do { listing = try await self.listing(symbol, since: first ?? Day(now).advanced(by: -30), now: now) }
             catch MarketError.unknownSymbol, MarketError.noPrice, MarketError.badResponse { continue }
 
             let isSameCurrency = listing.quote.currency == instrument.currency
-            let isLikely = isSameCurrency || certain.contains(symbol)
-            guard try await costsTheSame(listing, as: paid, within: isLikely ? 1.4 : 1.15, rates) ?? isLikely else { continue }
+            let isLikely = !hasOnlyName && (isSameCurrency || certain.contains(symbol))
+            let tolerance = hasOnlyName ? 1.05 : isLikely ? 1.4 : 1.15
+            guard try await costsTheSame(listing, as: paid, within: tolerance, rates) ?? isLikely else { continue }
             if isSameCurrency { return listing }
             // The same share listed in another currency still gives the right value after conversion.
             if fallback == nil { fallback = listing }
@@ -138,18 +143,17 @@ public struct MarketClient: Sendable {
     }
 
     private func symbols(byTickerOf instrument: Instrument) async throws -> [String] {
-        var symbols: [String] = []
-        if !instrument.symbol.isEmpty {
-            // Classes of shares are written "BRK.B" or "BRK B" by brokers and "BRK-B" by the feed.
-            let plain = String(instrument.symbol.map { $0 == "." || $0 == " " ? "-" : $0 })
-            if instrument.currency == "USD" { symbols.append(plain) }
-            let found = try await search(instrument.symbol).map(\.quoteSymbol)
-            let exact = found.filter { $0 == plain || $0.hasPrefix(plain + ".") }
-            symbols += exact.sorted { Self.rank($0, instrument.currency) < Self.rank($1, instrument.currency) }
-            if exact.isEmpty { symbols += Self.suffixes[instrument.currency, default: []].prefix(3).map { plain + $0 } }
-        } else if instrument.isin == nil, !instrument.name.isEmpty {
-            symbols += try await search(instrument.name).map(\.quoteSymbol)
+        guard !instrument.symbol.isEmpty else { return [] }
+        if instrument.assetClass == .crypto {
+            // The ticker of a coin is often the ticker of a share as well.
+            return try await search(instrument.symbol).filter { $0.assetClass == .crypto && $0.symbol == instrument.symbol }.map(\.quoteSymbol)
         }
+        // Classes of shares are written "BRK.B" or "BRK B" by brokers and "BRK-B" by the feed.
+        let plain = String(instrument.symbol.map { $0 == "." || $0 == " " ? "-" : $0 })
+        let exact = try await search(instrument.symbol).map(\.quoteSymbol).filter { $0 == plain || $0.hasPrefix(plain + ".") }
+        var symbols = instrument.currency == "USD" ? [plain] : []
+        symbols += exact.sorted { Self.rank($0, instrument.currency) < Self.rank($1, instrument.currency) }
+        if exact.isEmpty { symbols += Self.suffixes[instrument.currency, default: []].prefix(3).map { plain + $0 } }
         return symbols
     }
 

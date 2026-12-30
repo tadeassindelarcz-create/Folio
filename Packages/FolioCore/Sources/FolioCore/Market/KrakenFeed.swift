@@ -9,7 +9,11 @@ enum KrakenFeed {
         case other
     }
 
-    static func pair(for coin: String) -> String { coin + "/USD" }
+    /// Nil for coins whose ticker stands for another coin on Kraken, or may do so.
+    static func pair(for quoteSymbol: String) -> String? {
+        guard let coin = CryptoDirectory.coin(quotedAs: quoteSymbol), !["LUNA", "ONE"].contains(coin.symbol) else { return nil }
+        return coin.symbol + "/USD"
+    }
 
     static func subscription(_ pairs: [String], subscribe: Bool = true) -> String {
         let message: [String: Any] = [
@@ -22,7 +26,19 @@ enum KrakenFeed {
 
     static func messages(from text: String, now: Date = Date()) -> [Message] {
         struct Envelope: Decodable {
-            struct Ticker: Decodable { var symbol: String; var last: Double; var change: Double? }
+            struct Ticker: Decodable {
+                var symbol: String
+                var last: Double
+                var change: Double?
+                var bid: Double?
+                var ask: Double?
+
+                /// The last trade of a rarely traded coin can be old, while the offers are current.
+                var price: Double {
+                    guard let bid, let ask, bid > 0, ask >= bid else { return last }
+                    return min(max(last, bid), ask)
+                }
+            }
             var channel: String?
             var method: String?
             var success: Bool?
@@ -48,7 +64,7 @@ enum KrakenFeed {
             .quote(
                 symbol: ticker.symbol,
                 Quote(
-                    price: ticker.last, currency: "USD", previousClose: ticker.change.map { ticker.last - $0 }, time: now, session: .regular))
+                    price: ticker.price, currency: "USD", previousClose: ticker.change.map { ticker.last - $0 }, time: now, session: .regular))
         }
     }
 }

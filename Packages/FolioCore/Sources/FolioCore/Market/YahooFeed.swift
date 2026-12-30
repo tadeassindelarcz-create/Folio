@@ -162,6 +162,8 @@ enum YahooFeed {
         }
         return (try JSONDecoder().decode(Response.self, from: data).quotes ?? []).compactMap { match in
             guard let symbol = match.symbol, let assetClass = assetClass(match.quoteType) else { return nil }
+            // Coins are followed in dollars and converted from there.
+            if assetClass == .crypto, !symbol.hasSuffix("-USD") { return nil }
             return SearchResult(
                 quoteSymbol: symbol, name: match.longname ?? match.shortname ?? symbol, exchange: match.exchDisp ?? match.exchange ?? "",
                 assetClass: assetClass)
@@ -187,10 +189,7 @@ public struct SearchResult: Identifiable, Hashable, Sendable {
 
     /// The code people know: "VWCE" for "VWCE.DE" and "BTC" for "BTC-USD".
     public var symbol: String {
-        if assetClass == .crypto {
-            let code = quoteSymbol.replacingOccurrences(of: "-USD", with: "")
-            return CryptoDirectory.coins.first { $0.quoteSymbol == quoteSymbol }?.symbol ?? code
-        }
+        if assetClass == .crypto { return CryptoDirectory.symbol(for: quoteSymbol) }
         return quoteSymbol.split(separator: ".").first.map(String.init) ?? quoteSymbol
     }
 }

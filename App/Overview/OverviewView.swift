@@ -29,7 +29,7 @@ struct OverviewView: View {
                 if showsTable {
                     HistoryTable(points: points, currency: portfolio.baseCurrency)
                 } else {
-                    ValueChart(points: points, measure: measure, range: range, currency: portfolio.baseCurrency)
+                    ValueChart(points: points, measure: measure, range: range, currency: portfolio.baseCurrency).equatable()
                 }
             }
             .frame(height: 280)
@@ -55,7 +55,7 @@ private struct Headline: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(measure.title).font(.headline).foregroundStyle(.secondary)
-            MoneyText(measure == .netWorth ? portfolio.netWorth : portfolio.investments, portfolio.baseCurrency)
+            MoneyText(measure == .netWorth ? portfolio.netWorth : portfolio.investments, portfolio.baseCurrency, rolls: true)
                 .font(.system(size: 48, weight: .semibold))
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .accessibilityIdentifier("headline-value")

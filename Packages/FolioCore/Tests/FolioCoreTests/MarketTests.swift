@@ -152,6 +152,13 @@ func yahooMessage(
                 == [.quote(symbol: "BTC/USD", Quote(price: 100_000, currency: "USD", previousClose: 102_000, time: now, session: .regular))])
     }
 
+    @Test(arguments: [("110", "112", 110.0), ("90", "95", 95), ("99", "101", 100), ("0", "95", 100), ("null", "null", 100)])
+    func anOldTradeGivesWayToCurrentOffers(bid: String, ask: String, price: Double) {
+        let text = #"{"channel":"ticker","data":[{"symbol":"SC/USD","bid":\#(bid),"ask":\#(ask),"last":100.0}]}"#
+        guard case .quote(_, let quote) = KrakenFeed.messages(from: text).first else { Issue.record("no price"); return }
+        #expect(quote.price == price)
+    }
+
     @Test func otherMessagesAreHarmless() {
         #expect(KrakenFeed.messages(from: #"{"channel":"heartbeat"}"#).isEmpty)
         #expect(KrakenFeed.messages(from: #"{"channel":"status","data":[{"system":"online"}],"type":"update"}"#).isEmpty)
@@ -169,6 +176,11 @@ func yahooMessage(
         #expect(rates.keys.sorted() == ["CZK", "USD"])
         #expect(rates["USD"]?.value(onOrBefore: Day(year: 2025, month: 1, day: 2)) == 1.0321)
         #expect(rates["USD"]?.last?.value == 1.0299)
+    }
+
+    @Test func aCurrencyListedTwiceDoesNoHarm() throws {
+        let rates = try CentralBankRates.history(fromCSV: "Date,USD,CZK,CZK,\n2025-01-03,1.0299,25.17,99,\n")
+        #expect(rates["CZK"]?.last?.value == 25.17)
     }
 
     @Test func readsTheRecentDays() throws {
@@ -514,11 +526,66 @@ private actor Listener {
         #expect(try await client.resolve(instrument, trades: [trade(instrument, "400")]) == nil)
     }
 
+    @Test func aCoinIsNeverTakenForAShare() async throws {
+        let network = FakeNetwork()
+        network.quote("ABC", 100)
+        network.quote("ABC31337-USD", 0.01, type: "CRYPTOCURRENCY")
+        network.quote("ABC20111-USD", 102, type: "CRYPTOCURRENCY")
+        network.answer("search?q=ABC", .success("""
+            {"quotes":[{"symbol":"ABC","quoteType":"EQUITY"},{"symbol":"ABCD-USD","quoteType":"CRYPTOCURRENCY"},
+            {"symbol":"ABC31337-USD","quoteType":"CRYPTOCURRENCY"},{"symbol":"ABC20111-USD","quoteType":"CRYPTOCURRENCY"}]}
+            """))
+        let instrument = Instrument(assetClass: .crypto, symbol: "ABC", name: "ABC", currency: "USD")
+        #expect(try await MarketClient(transport: network, spacing: .zero).resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "ABC20111-USD")
+        #expect(!network.asked.contains { $0.contains("/chart/ABC?") })
+    }
+
+    @Test func aFundCanBeFoundByNameWhenThePriceIsRight() async throws {
+        let network = FakeNetwork()
+        network.answer("search?q=FR0010148981", .success(#"{"quotes":[]}"#))
+        network.answer("search?q=Global%20Fund", .success(#"{"quotes":[{"symbol":"0P01.F","quoteType":"MUTUALFUND"},{"symbol":"0P02.F","quoteType":"MUTUALFUND"}]}"#))
+        network.quote("0P01.F", 120, currency: "EUR", type: "MUTUALFUND")
+        network.quote("0P02.F", 100, currency: "EUR", type: "MUTUALFUND")
+        let instrument = Instrument(assetClass: .fund, symbol: "", name: "Global Fund", isin: "FR0010148981", currency: "EUR")
+        let client = MarketClient(transport: network, spacing: .zero)
+        #expect(try await client.resolve(instrument, trades: [trade(instrument, "101")])?.symbol == "0P02.F")
+        // Other share classes have the same name, so without a price it would be a guess.
+        #expect(try await client.resolve(instrument, trades: []) == nil)
+    }
+
     @Test func givesUpWhenNothingFits() async throws {
         let network = FakeNetwork()
         network.answer("search?q=ABC", .success(#"{"quotes":[]}"#))
         let instrument = Instrument(assetClass: .stock, symbol: "ABC", name: "ABC", currency: "EUR")
         #expect(try await MarketClient(transport: network, spacing: .zero).resolve(instrument, trades: []) == nil)
+    }
+}
+
+@Suite struct CoinTests {
+    @Test func codesAndTickersFitTogether() {
+        #expect(CryptoDirectory.quoteSymbol(for: "uni") == "UNI7083-USD")
+        #expect(CryptoDirectory.quoteSymbol(for: "NEWCOIN") == "NEWCOIN-USD")
+        #expect(CryptoDirectory.symbol(for: "UNI7083-USD") == "UNI")
+        #expect(CryptoDirectory.symbol(for: "NEWCOIN31337-USD") == "NEWCOIN")
+        #expect(CryptoDirectory.symbol(for: "USD136148-USD") == "USD1")
+        #expect(CryptoDirectory.symbol(for: "API3-USD") == "API3")
+        #expect(CryptoDirectory.symbol(for: "1INCH-USD") == "1INCH")
+        // What was MATIC is POL now, one for one.
+        #expect(CryptoDirectory.quoteSymbol(for: "MATIC") == CryptoDirectory.quoteSymbol(for: "POL"))
+        #expect(CryptoDirectory.symbol(for: CryptoDirectory.quoteSymbol(for: "MATIC")) == "POL")
+        #expect(Set(CryptoDirectory.coins.map(\.symbol)).count == CryptoDirectory.coins.count)
+    }
+
+    @Test func krakenIsOnlyAskedForCoinsItNamesTheSame() {
+        #expect(KrakenFeed.pair(for: "BTC-USD") == "BTC/USD")
+        #expect(KrakenFeed.pair(for: "UNI7083-USD") == "UNI/USD")
+        #expect(KrakenFeed.pair(for: CryptoDirectory.quoteSymbol(for: "LUNA")) == nil)
+        #expect(KrakenFeed.pair(for: "NEWCOIN-USD") == nil)
+        #expect(KrakenFeed.pair(for: "AAPL") == nil)
+    }
+
+    @Test func dollarCoinsAreMoney() {
+        for code in ["USDT", "USDC", "USD1", "USDS", "USDG", "EURC"] { #expect(Currency.isCashLike(code)) }
     }
 }
 

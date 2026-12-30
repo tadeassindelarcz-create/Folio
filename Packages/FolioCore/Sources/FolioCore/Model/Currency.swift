@@ -53,6 +53,7 @@ public enum Currency {
     public static let stablecoins: [String: String] = [
         "USDT": "USD", "USDC": "USD", "BUSD": "USD", "FDUSD": "USD", "TUSD": "USD", "DAI": "USD",
         "USDP": "USD", "PYUSD": "USD", "USDE": "USD", "USDD": "USD", "RLUSD": "USD", "GUSD": "USD",
+        "USDS": "USD", "USD1": "USD", "USDG": "USD",
         "EURC": "EUR", "EURT": "EUR", "EURI": "EUR", "EURCV": "EUR", "GBPT": "GBP",
     ]
 

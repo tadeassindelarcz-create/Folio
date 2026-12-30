@@ -16,6 +16,13 @@ enum ChartScale {
         return bottom...(high + air)
     }
 
+    /// True when a line would move by less than a pixel or so. Most new prices do no more than that.
+    static func looksTheSame(_ old: Double, _ new: Double, among values: [Double]) -> Bool {
+        guard old != new else { return true }
+        guard let low = values.min(), let high = values.max() else { return false }
+        return abs(old - new) < (high - low) / 300
+    }
+
     static func amountAxis(isHidden: Bool, span: Double) -> some AxisContent {
         AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { mark in
             AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Color.chartGrid)

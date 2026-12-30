@@ -172,7 +172,7 @@ private struct InstrumentBook {
         }.map(\.element)
 
         let moves = TransferMatcher.pairs(in: ordered)
-        let partner = Dictionary(uniqueKeysWithValues: moves.flatMap { [($0.out.id, $0), ($0.in.id, $0)] })
+        let partner = Dictionary(moves.flatMap { [($0.out.id, $0), ($0.in.id, $0)] }, uniquingKeysWith: { first, _ in first })
         var moved: Set<UUID> = []
 
         for transaction in ordered {

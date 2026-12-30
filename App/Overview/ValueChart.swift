@@ -3,7 +3,7 @@ import FolioCore
 import SwiftUI
 
 /// Net worth or investments over time.
-struct ValueChart: View {
+struct ValueChart: View, Equatable {
     enum Measure: String, CaseIterable, Identifiable {
         case netWorth, investments
 
@@ -18,6 +18,16 @@ struct ValueChart: View {
 
     @State private var hovered: HistoryPoint?
     @Environment(\.hidesAmounts) private var hidesAmounts
+    @Environment(AppState.self) private var state
+
+    /// Prices move all the time. The chart is only drawn again when that can be seen.
+    nonisolated static func == (old: ValueChart, new: ValueChart) -> Bool {
+        guard old.measure == new.measure, old.range == new.range, old.currency == new.currency, old.points.count == new.points.count,
+            old.points.dropLast() == new.points.dropLast(), let before = old.points.last, let after = new.points.last
+        else { return false }
+        return before.day == after.day && before.invested == after.invested
+            && ChartScale.looksTheSame(old.value(before), new.value(after), among: old.points.map(old.value))
+    }
 
     var body: some View {
         if points.count > 1 {
@@ -32,7 +42,7 @@ struct ValueChart: View {
         }
     }
 
-    private func value(_ point: HistoryPoint) -> Double { measure == .netWorth ? point.netWorth : point.investments }
+    private nonisolated func value(_ point: HistoryPoint) -> Double { measure == .netWorth ? point.netWorth : point.investments }
 
     private var scale: ClosedRange<Double> {
         ChartScale.range(points.map(value) + (measure == .investments ? points.map(\.invested) : []))
@@ -84,13 +94,7 @@ struct ValueChart: View {
             .foregroundStyle(.secondary.opacity(0.6))
             .lineStyle(StrokeStyle(lineWidth: 1))
             .annotation(position: .top, spacing: 0, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                ChartTooltip(date: point.day.noon) {
-                    TooltipRow(color: .chartLine, title: measure.title) { MoneyText(value(point), currency) }
-                    if measure == .investments {
-                        TooltipRow(color: .chartMuted, title: "Invested") { MoneyText(point.invested, currency) }
-                        TooltipRow(color: nil, title: "Total gain") { MoneyText(point.gain, currency, signed: true) }
-                    }
-                }
+                Tooltip(workspace: state.workspace, point: point, measure: measure, currency: currency)
             }
         PointMark(x: .value("Day", point.day.noon), y: .value(measure.title, value(point)))
             .symbolSize(130).foregroundStyle(Color(nsColor: .controlBackgroundColor))
@@ -100,6 +104,28 @@ struct ValueChart: View {
 
     private func nearest(_ day: Day) -> HistoryPoint? {
         points.min { abs($0.day.distance(to: day)) < abs($1.day.distance(to: day)) }
+    }
+
+    /// Today's numbers go on while the chart stands still, so they are looked up here.
+    private struct Tooltip: View {
+        var workspace: Workspace
+        var point: HistoryPoint
+        var measure: Measure
+        var currency: String
+
+        var body: some View {
+            let today = workspace.today
+            let point = today?.day == point.day ? today ?? point : point
+            ChartTooltip(date: point.day.noon) {
+                TooltipRow(color: .chartLine, title: measure.title) {
+                    MoneyText(measure == .netWorth ? point.netWorth : point.investments, currency)
+                }
+                if measure == .investments {
+                    TooltipRow(color: .chartMuted, title: "Invested") { MoneyText(point.invested, currency) }
+                    TooltipRow(color: nil, title: "Total gain") { MoneyText(point.gain, currency, signed: true) }
+                }
+            }
+        }
     }
 }
 

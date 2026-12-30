@@ -400,11 +400,17 @@ public final class Workspace {
 
     // MARK: Charts
 
-    /// Daily values for a chart. The last one is what everything is worth right now.
+    /// The last day of the history, with what everything is worth right now.
+    public var today: HistoryPoint? {
+        guard var today = history.last else { return nil }
+        today.investments = portfolio.investments
+        today.cash = portfolio.cash
+        return today
+    }
+
+    /// Daily values for a chart, up to this moment.
     public func points(_ range: ChartRange) -> [HistoryPoint] {
-        guard let first = history.first, var last = history.last else { return [] }
-        last.investments = portfolio.investments
-        last.cash = portfolio.cash
+        guard let first = history.first, let last = today else { return [] }
         let skipped = range.start(before: last.day).map { max(0, first.day.distance(to: $0)) } ?? 0
         var points = Array(history.dropFirst(skipped))
         if points.isEmpty { points = [last] } else { points[points.count - 1] = last }

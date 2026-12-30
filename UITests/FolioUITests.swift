@@ -149,6 +149,16 @@ final class FolioUITests: XCTestCase {
         lookAround("light")
     }
 
+    func testHidingAmounts() {
+        launch(.sample)
+        XCTAssert(app.staticTexts["headline-value"].waitForExistence(timeout: 30))
+        app.buttons["Hide Amounts"].firstMatch.click()
+        XCTAssert(app.buttons["Show Amounts"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(text(of: app.staticTexts["headline-value"]).contains("€"))
+        pointAtTheChart()
+        capture("hidden")
+    }
+
     func testLookingAroundInTheDark() {
         launch(.sample, dark: true)
         lookAround("dark")
@@ -162,6 +172,8 @@ final class FolioUITests: XCTestCase {
         // The history is worked out in the background.
         Thread.sleep(forTimeInterval: 3)
         capture("overview-\(style)")
+        pointAtTheChart()
+        capture("tooltip-\(style)")
 
         app.typeKey("2", modifierFlags: .command)
         let row = app.staticTexts["Bitcoin"].firstMatch
@@ -206,7 +218,15 @@ final class FolioUITests: XCTestCase {
         let field = app.textFields.matching(identifier: identifier).firstMatch
         XCTAssert(field.waitForExistence(timeout: 5), "No field \(identifier)")
         field.click()
+        // A slow Mac can miss a click while the sheet is still opening.
+        let isReady = NSPredicate(format: "identifier == %@ AND hasKeyboardFocus == true", identifier)
+        if !app.textFields.matching(isReady).firstMatch.waitForExistence(timeout: 3) { field.click() }
         field.typeText(text)
+    }
+
+    private func pointAtTheChart() {
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).hover()
+        Thread.sleep(forTimeInterval: 1)
     }
 
     private func text(of element: XCUIElement) -> String {
