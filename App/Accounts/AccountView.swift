@@ -61,7 +61,7 @@ private struct AccountPage: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Total").font(.headline).foregroundStyle(.secondary)
-            MoneyText(summary.total, currency, rolls: true).font(.system(size: 40, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.5)
+            MoneyText(summary.knownTotal, currency).font(.system(size: 40, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.5)
             if account.kind.holdsInvestments {
                 HStack(spacing: 12) {
                     HStack(spacing: 4) {

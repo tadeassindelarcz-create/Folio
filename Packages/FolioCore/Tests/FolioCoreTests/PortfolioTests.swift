@@ -361,6 +361,19 @@ func close(_ a: Double?, _ b: Double, within tolerance: Double = 0.000_001) -> B
         #expect(world.portfolio.unpriced == ["FUND"])
     }
 
+    /// Right after an import nothing has a price. That must not look like an empty account.
+    @Test func anUnknownTotalIsNotZero() {
+        var world = World()
+        world.add(.buy, world.fund, day: 0, "1", amount: "10", currency: "GEL")
+        let unknown = world.portfolio
+        #expect(unknown.isUnknown)
+        #expect(unknown.accounts.contains { $0.isPartial && $0.knownTotal == nil })
+
+        let known = self.world().portfolio
+        #expect(!known.isUnknown)
+        #expect(known.accounts.allSatisfy { !$0.isPartial && $0.knownTotal == $0.total })
+    }
+
     @Test func holdingsAreSharedOutOverAccounts() {
         var world = world()
         world.add(.buy, world.fund, day: 2, "30", amount: "3000", in: world.wallet)

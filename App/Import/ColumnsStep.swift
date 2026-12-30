@@ -62,34 +62,38 @@ private struct ColumnsPreview: View {
     var body: some View {
         let rows = Array(sheet.rows.dropFirst(mapping.headerRow).prefix(14))
         let width = rows.map(\.count).max() ?? 0
-        ScrollView([.horizontal, .vertical]) {
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow {
-                    ForEach(0..<width, id: \.self) { column in
-                        Picker("Column \(column + 1)", selection: field(column)) {
-                            Text("Not used").tag(ColumnMapping.Field?.none)
-                            Divider()
-                            ForEach(ColumnMapping.Field.allCases, id: \.self) { Text($0.title).tag(ColumnMapping.Field?.some($0)) }
-                        }
-                        .labelsHidden()
-                        .frame(width: Self.columnWidth - 12)
-                        .padding(6)
-                    }
-                }
-                ForEach(rows.indices, id: \.self) { row in
+        GeometryReader { geometry in
+            ScrollView([.horizontal, .vertical]) {
+                Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow {
                         ForEach(0..<width, id: \.self) { column in
-                            Text(rows[row].indices.contains(column) ? rows[row][column] : "")
-                                .lineLimit(1)
-                                .fontWeight(row == 0 ? .semibold : .regular)
-                                .foregroundStyle(field(column).wrappedValue == nil ? .secondary : .primary)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .frame(width: Self.columnWidth, alignment: .leading)
-                                .background(field(column).wrappedValue == nil ? Color.clear : Color.accentColor.opacity(0.07))
+                            Picker("Column \(column + 1)", selection: field(column)) {
+                                Text("Not used").tag(ColumnMapping.Field?.none)
+                                Divider()
+                                ForEach(ColumnMapping.Field.allCases, id: \.self) { Text($0.title).tag(ColumnMapping.Field?.some($0)) }
+                            }
+                            .labelsHidden()
+                            .frame(width: Self.columnWidth - 12)
+                            .padding(6)
                         }
                     }
-                    Divider().gridCellUnsizedAxes(.horizontal)
+                    ForEach(rows.indices, id: \.self) { row in
+                        GridRow {
+                            ForEach(0..<width, id: \.self) { column in
+                                Text(rows[row].indices.contains(column) ? rows[row][column] : "")
+                                    .lineLimit(1)
+                                    .fontWeight(row == 0 ? .semibold : .regular)
+                                    .foregroundStyle(field(column).wrappedValue == nil ? .secondary : .primary)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .frame(width: Self.columnWidth, alignment: .leading)
+                                    .background(field(column).wrappedValue == nil ? Color.clear : Color.accentColor.opacity(0.07))
+                            }
+                        }
+                        Divider().gridCellUnsizedAxes(.horizontal)
+                    }
                 }
+                // A table smaller than its frame would otherwise float in the middle.
+                .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .topLeading)
             }
         }
         .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 8))

@@ -30,8 +30,8 @@ struct PriceChart: View {
                 HStack(spacing: 16) {
                     LineKey(color: .chartLine, title: "Price")
                     if averagePrice != nil { LineKey(color: .secondary, title: "Your average price", isDashed: true) }
-                    if trades.contains(where: \.isBuy) { Label("Bought", systemImage: "arrowtriangle.up.fill").foregroundStyle(.secondary) }
-                    if trades.contains(where: { !$0.isBuy }) { Label("Sold", systemImage: "arrowtriangle.down.fill").foregroundStyle(.secondary) }
+                    if trades.contains(where: \.isBuy) { TradeKey(isBuy: true) }
+                    if trades.contains(where: { !$0.isBuy }) { TradeKey(isBuy: false) }
                 }
                 .font(.callout).imageScale(.small)
                 Drawing(
@@ -101,10 +101,10 @@ struct PriceChart: View {
                 .lineStyle(ChartScale.line)
                 if let averagePrice {
                     RuleMark(y: .value("Average price", averagePrice))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                         .annotation(position: .top, alignment: .leading, spacing: 2) {
-                            Text(Format.price(averagePrice, currency)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            Text(Format.price(averagePrice, currency)).font(.caption).foregroundStyle(Color.secondary).monospacedDigit()
                         }
                 }
                 ForEach(trades) { trade in
@@ -127,7 +127,7 @@ struct PriceChart: View {
         @ChartContentBuilder
         private func crosshair(_ point: Point) -> some ChartContent {
             RuleMark(x: .value("Day", point.day.noon))
-                .foregroundStyle(.secondary.opacity(0.6))
+                .foregroundStyle(Color.secondary.opacity(0.6))
                 .lineStyle(StrokeStyle(lineWidth: 1))
                 .annotation(position: .top, spacing: 0, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                     Tooltip(
@@ -159,6 +159,16 @@ struct PriceChart: View {
         }
     }
 
+    private struct TradeKey: View {
+        var isBuy: Bool
+
+        var body: some View {
+            Label { Text(isBuy ? "Bought" : "Sold").foregroundStyle(.secondary) } icon: {
+                Image(systemName: isBuy ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+            }
+        }
+    }
+
     /// Up for bought, down for sold, with a ring so that it stays readable on the line.
     private struct TradeMark: View {
         var isBuy: Bool
@@ -166,8 +176,8 @@ struct PriceChart: View {
         var body: some View {
             Image(systemName: isBuy ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
                 .font(.system(size: 9))
-                .foregroundStyle(.primary)
-                .padding(3)
+                .foregroundStyle(Color.primary)
+                .padding(2)
                 .background(Color(nsColor: .controlBackgroundColor), in: .circle)
         }
     }

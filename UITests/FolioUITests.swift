@@ -19,8 +19,8 @@ final class FolioUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["FOLIO_TEST"] = contents.rawValue
         app.launchEnvironment["FOLIO_IMPORT"] = statement?.path
+        app.launchEnvironment["FOLIO_DARK"] = dark ? "1" : nil
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        if dark { app.launchArguments += ["-AppleInterfaceStyle", "Dark"] }
         app.launch()
         app.activate()
     }
@@ -174,6 +174,9 @@ final class FolioUITests: XCTestCase {
         capture("overview-\(style)")
         pointAtTheChart()
         capture("tooltip-\(style)")
+        app.radioButtons["Investments"].firstMatch.click()
+        scrollDown()
+        capture("overview-below-\(style)")
 
         app.typeKey("2", modifierFlags: .command)
         let row = app.staticTexts["Bitcoin"].firstMatch
@@ -184,6 +187,8 @@ final class FolioUITests: XCTestCase {
         XCTAssert(label(containing: "Average price").waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         capture("holding-\(style)")
+        scrollDown()
+        capture("holding-below-\(style)")
 
         app.typeKey("3", modifierFlags: .command)
         Thread.sleep(forTimeInterval: 1)
@@ -226,6 +231,11 @@ final class FolioUITests: XCTestCase {
 
     private func pointAtTheChart() {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).hover()
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    private func scrollDown() {
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.8)).scroll(byDeltaX: 0, deltaY: -900)
         Thread.sleep(forTimeInterval: 1)
     }
 

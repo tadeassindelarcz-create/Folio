@@ -91,7 +91,7 @@ struct ValueChart: View, Equatable {
     @ChartContentBuilder
     private func crosshair(_ point: HistoryPoint) -> some ChartContent {
         RuleMark(x: .value("Day", point.day.noon))
-            .foregroundStyle(.secondary.opacity(0.6))
+            .foregroundStyle(Color.secondary.opacity(0.6))
             .lineStyle(StrokeStyle(lineWidth: 1))
             .annotation(position: .top, spacing: 0, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                 Tooltip(workspace: state.workspace, point: point, measure: measure, currency: currency)

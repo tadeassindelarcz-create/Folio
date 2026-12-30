@@ -45,14 +45,16 @@ enum ChartScale {
 
     static func dateAxis(_ range: ChartRange, days: Int) -> some AxisContent {
         AxisMarks(values: .automatic(desiredCount: 6)) { _ in
-            AxisValueLabel(format: dateFormat(range, days: days)).foregroundStyle(.secondary)
+            // Inside a chart, plain .secondary would be a pale version of the line's colour.
+            AxisValueLabel(format: dateFormat(range, days: days)).foregroundStyle(Color.secondary)
         }
     }
 
     private static func dateFormat(_ range: ChartRange, days: Int) -> Date.FormatStyle {
         if days <= 8 { return .dateTime.weekday(.abbreviated).day() }
         if days <= 120 { return .dateTime.day().month(.abbreviated) }
-        if days <= 800 { return .dateTime.month(.abbreviated).year(.twoDigits) }
+        if days <= 370 { return .dateTime.month(.abbreviated) }
+        if days <= 800 { return .dateTime.month(.abbreviated).year() }
         return .dateTime.year()
     }
 }
@@ -88,6 +90,7 @@ struct ChartTooltip<Rows: View>: View {
             Text(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year())).font(.caption).foregroundStyle(.secondary)
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 3) { rows }
         }
+        .fixedSize()
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(.regularMaterial, in: .rect(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.12)) }

@@ -59,9 +59,13 @@ public struct AccountSummary: Identifiable, Sendable {
     public var cash: Double
     public var cashLines: [CashLine]
     public var isCashIncomplete: Bool
+    /// True while a price or an exchange rate for something in it is missing.
+    public var isPartial = false
 
     public var id: UUID { account.id }
     public var total: Double { investments + cash }
+    /// Nil instead of zero while nothing in it has a price.
+    public var knownTotal: Double? { isPartial && total == 0 ? nil : total }
 }
 
 /// Everything the main screens show, worked out for one moment.
@@ -85,6 +89,8 @@ public struct Portfolio: Sendable {
     public var unpriced: [String] = []
 
     public var netWorth: Double { investments + cash }
+    /// True while nothing has a price, for example right after the first import.
+    public var isUnknown: Bool { !unpriced.isEmpty && netWorth == 0 }
     public var totalGain: Double { unrealizedGain + realizedGain + income - fees }
     public var unrealizedRatio: Double? { cost > 0 ? unrealizedGain / cost : nil }
     public var dayChangeRatio: Double? {
@@ -101,6 +107,7 @@ public struct Portfolio: Sendable {
     ) {
         self.init(baseCurrency: baseCurrency)
         var investmentsByAccount: [UUID: Double] = [:]
+        var partial: Set<UUID> = []
 
         for instrument in library.instruments {
             guard let position = positions.positions[instrument.id] else { continue }
@@ -116,6 +123,7 @@ public struct Portfolio: Sendable {
             holdings.append(holding)
             guard let value = holding.value else {
                 unpriced.append(instrument.symbol.isEmpty ? instrument.name : instrument.symbol)
+                partial.formUnion(position.accounts.keys)
                 continue
             }
             investments += value
@@ -132,7 +140,7 @@ public struct Portfolio: Sendable {
         closed.sort { ($0.position.lastDate ?? .distantPast) > ($1.position.lastDate ?? .distantPast) }
 
         addLooseIncome(library, converter)
-        addAccounts(library, ledger, converter, investmentsByAccount)
+        addAccounts(library, ledger, converter, investmentsByAccount, partial)
     }
 
     /// Interest and fees that belong to an account and not to a holding.
@@ -147,7 +155,7 @@ public struct Portfolio: Sendable {
     }
 
     private mutating func addAccounts(
-        _ library: Library, _ ledger: CashLedger, _ converter: Converter, _ investmentsByAccount: [UUID: Double]
+        _ library: Library, _ ledger: CashLedger, _ converter: Converter, _ investmentsByAccount: [UUID: Double], _ partial: Set<UUID>
     ) {
         let lines = Dictionary(grouping: ledger.amounts.filter { $0.value != 0 }) { $0.key.accountID }
         for account in library.accounts {
@@ -162,7 +170,8 @@ public struct Portfolio: Sendable {
             accounts.append(
                 AccountSummary(
                     account: account, investments: investmentsByAccount[account.id] ?? 0, cash: total, cashLines: cashLines,
-                    isCashIncomplete: ledger.incomplete.contains(account.id)))
+                    isCashIncomplete: ledger.incomplete.contains(account.id),
+                    isPartial: partial.contains(account.id) || cashLines.contains { $0.value == nil }))
         }
     }
 

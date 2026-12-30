@@ -1,6 +1,6 @@
 #if DEBUG
 import FolioCore
-import Foundation
+import SwiftUI
 
 /// Lets the interface tests start with known contents, away from the user's data and without a network.
 enum TestLaunch {
@@ -18,6 +18,11 @@ enum TestLaunch {
         if contents == "sample" { workspace.showSample() }
         if let file = environment["FOLIO_IMPORT"] { Task { state.importFiles([URL(filePath: file)]) } }
         return state
+    }
+
+    /// The system's own setting cannot be changed for a single app from outside.
+    @MainActor static func chooseAppearance() {
+        if ProcessInfo.processInfo.environment["FOLIO_DARK"] != nil { NSApp.appearance = NSAppearance(named: .darkAqua) }
     }
 
     private struct NoNetwork: MarketTransport {

@@ -26,6 +26,9 @@ struct FolioApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        #if DEBUG
+        TestLaunch.chooseAppearance()
+        #endif
         // Started by opening a statement in the Finder, the app gets no window by itself.
         Task {
             if !NSApp.windows.contains(where: \.isVisible) { AppState.current.openWindow() }

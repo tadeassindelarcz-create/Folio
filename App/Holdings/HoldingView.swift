@@ -63,7 +63,6 @@ private struct HoldingPage: View {
             .font(.headline).foregroundStyle(.secondary)
             Text(holding.price.map { Format.price($0, holding.priceCurrency) } ?? "No price")
                 .font(.system(size: 40, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.5)
-                .rolling(holding.price ?? 0)
             HStack(spacing: 5) {
                 ChangeText(ratio: holding.dayChangeRatio, currency: currency)
                 if holding.dayChangeRatio != nil { Text("today").foregroundStyle(.secondary) }
@@ -77,7 +76,7 @@ private struct HoldingPage: View {
 
     private var figures: some View {
         let position = holding.position
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
             StatTile(title: "Value", value: holding.value, currency: currency) {
                 QuantityText(quantity: position.quantity, symbol: instrument.symbol)
             }

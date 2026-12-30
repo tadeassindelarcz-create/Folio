@@ -55,7 +55,7 @@ private struct Headline: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(measure.title).font(.headline).foregroundStyle(.secondary)
-            MoneyText(measure == .netWorth ? portfolio.netWorth : portfolio.investments, portfolio.baseCurrency, rolls: true)
+            MoneyText(portfolio.isUnknown ? nil : measure == .netWorth ? portfolio.netWorth : portfolio.investments, portfolio.baseCurrency)
                 .font(.system(size: 48, weight: .semibold))
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .accessibilityIdentifier("headline-value")
@@ -76,6 +76,10 @@ private struct Headline: View {
                 }
             }
             .font(.callout).lineLimit(1)
+            if !portfolio.unpriced.isEmpty {
+                Label("Not counted, no price yet: \(portfolio.unpriced.formatted())", systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            }
         }
     }
 
@@ -112,7 +116,7 @@ private struct Figures: View {
 
     var body: some View {
         let currency = portfolio.baseCurrency
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
             StatTile(title: "Investments", value: portfolio.investments, currency: currency) {
                 Text(Format.count(portfolio.holdings.count, "holding", "holdings"))
             }

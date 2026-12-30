@@ -39,7 +39,7 @@ private struct AccountRow: View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
                 Text(summary.account.name).lineLimit(1)
-                MoneyText(summary.total, currency).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                MoneyText(summary.knownTotal, currency).font(.callout).monospacedDigit().foregroundStyle(.secondary)
             }
         } icon: {
             Image(systemName: summary.account.kind.symbol)

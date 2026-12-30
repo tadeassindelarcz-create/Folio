@@ -108,13 +108,13 @@ struct ReviewStep: View {
             }
             .width(24)
             TableColumn("Date") { row in Text(Format.day(row.transaction.date)).monospacedDigit().foregroundStyle(ink(row)) }
-                .width(min: 80, ideal: 95, max: 120)
+                .width(min: 85, ideal: 95, max: 120)
             TableColumn("Type") { row in Text(row.transaction.kind.title).foregroundStyle(ink(row)) }
                 .width(min: 70, ideal: 85, max: 110)
             TableColumn("Investment") { row in
                 Text(row.transaction.instrumentID.flatMap { instruments[$0]?.name } ?? row.transaction.note).lineLimit(1).foregroundStyle(ink(row))
             }
-            .width(min: 140, ideal: 230)
+            .width(min: 140, ideal: 180)
             TableColumn("Quantity") { row in
                 Text(row.transaction.quantity == 0 ? "–" : Format.quantity(row.transaction.quantity)).monospacedDigit().foregroundStyle(ink(row))
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -128,7 +128,7 @@ struct ReviewStep: View {
             TableColumn("") { row in
                 Text(row.isDuplicate ? "Already in Folio" : "").foregroundStyle(.secondary)
             }
-            .width(min: 90, ideal: 110, max: 130)
+            .width(min: 90, ideal: 100, max: 130)
         }
     }
 

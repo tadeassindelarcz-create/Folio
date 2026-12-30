@@ -44,7 +44,7 @@ struct HoldingsView: View {
     private func table(_ open: [HoldingRow], _ sold: [HoldingRow], _ currency: String) -> some View {
         Table(of: HoldingRow.self, selection: $selection, sortOrder: $order, columnCustomization: $columns) {
             TableColumn("Investment", value: \.name) { NameCell(row: $0) }
-                .width(min: 170, ideal: 240)
+                .width(min: 160, ideal: 220)
                 .customizationID("name").disabledCustomizationBehavior(.visibility)
             TableColumn("30 days", value: \.trendRatio) { TrendCell(row: $0) }
                 .width(min: 60, ideal: 80, max: 140)
@@ -55,15 +55,15 @@ struct HoldingsView: View {
             TableColumn("Today", value: \.dayRatio) { ChangeCell(amount: $0.holding.dayChange, ratio: $0.holding.dayChangeRatio, currency: currency) }
                 .width(min: 80, ideal: 100)
                 .customizationID("today")
-            TableColumn("Quantity", value: \.quantity) { QuantityCell(quantity: $0.holding.position.quantity) }
-                .width(min: 70, ideal: 90)
-                .customizationID("quantity")
             TableColumn("Value", value: \.value) { AmountCell(value: $0.holding.value, currency: currency, isStrong: true) }
                 .width(min: 90, ideal: 110)
                 .customizationID("value")
             TableColumn("Gain", value: \.gain) { ChangeCell(amount: $0.shownGain, ratio: $0.shownRatio, currency: currency) }
                 .width(min: 90, ideal: 110)
                 .customizationID("gain")
+            TableColumn("Quantity", value: \.quantity) { QuantityCell(quantity: $0.holding.position.quantity) }
+                .width(min: 70, ideal: 90)
+                .customizationID("quantity")
             TableColumn("Share", value: \.share) { ShareCell(share: $0.share) }
                 .width(min: 60, ideal: 80, max: 140)
                 .customizationID("share")

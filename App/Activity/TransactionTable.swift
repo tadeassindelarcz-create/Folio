@@ -21,15 +21,15 @@ struct TransactionTable: View {
     var body: some View {
         Table(rows, selection: $selection, sortOrder: $order, columnCustomization: $columns) {
             TableColumn("Date", value: \.date) { Text(Format.day($0.date)).monospacedDigit() }
-                .width(min: 80, ideal: 100, max: 140).customizationID("date")
+                .width(min: 96, ideal: 105, max: 140).customizationID("date")
             TableColumn("Type", value: \.kind) { KindCell(kind: $0.transaction.kind) }
                 .width(min: 80, ideal: 110, max: 150).customizationID("type")
             TableColumn("Investment", value: \.name) { InvestmentCell(row: $0) }
-                .width(min: 140, ideal: 220).customizationID("investment")
+                .width(min: 130, ideal: 220).customizationID("investment")
             TableColumn("Quantity", value: \.quantity) { QuantityCell(quantity: $0.transaction.quantity) }
                 .width(min: 70, ideal: 90).customizationID("quantity")
             TableColumn("Price", value: \.price) { PriceCell(transaction: $0.transaction) }
-                .width(min: 70, ideal: 90).customizationID("price")
+                .width(min: 88, ideal: 95).customizationID("price")
             TableColumn("Total", value: \.sortTotal) { TotalCell(row: $0) }
                 .width(min: 90, ideal: 110).customizationID("total")
             TableColumn("Fee", value: \.fee) { AmountCell(value: $0.fee == 0 ? nil : $0.fee, currency: $0.transaction.currency) }
@@ -129,7 +129,7 @@ private struct InvestmentCell: View {
         if let instrument = row.instrument {
             HStack(spacing: 6) {
                 Text(instrument.name).lineLimit(1)
-                Text(instrument.symbol).foregroundStyle(.secondary).lineLimit(1)
+                if instrument.symbol != instrument.name { Text(instrument.symbol).foregroundStyle(.secondary).lineLimit(1) }
             }
         } else {
             Text(row.note.isEmpty ? "–" : row.note).foregroundStyle(.secondary).lineLimit(1)
