@@ -92,8 +92,8 @@ private struct ColumnsPreview: View {
                         Divider().gridCellUnsizedAxes(.horizontal)
                     }
                 }
-                // A table smaller than its frame would otherwise float in the middle.
-                .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .topLeading)
+                // A small table would otherwise float in the middle. The bottom is left free for a scroll bar.
+                .frame(minWidth: geometry.size.width, minHeight: max(0, geometry.size.height - 20), alignment: .topLeading)
             }
         }
         .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 8))

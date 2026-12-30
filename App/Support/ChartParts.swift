@@ -125,9 +125,9 @@ struct TooltipRow<Value: View>: View {
         GridRow {
             HStack(spacing: 6) {
                 Capsule().fill(color ?? .clear).frame(width: 12, height: 3)
-                Text(title).foregroundStyle(.secondary)
+                Text(title).foregroundStyle(.secondary).lineLimit(1).fixedSize()
             }
-            value.fontWeight(.semibold).monospacedDigit().gridColumnAlignment(.trailing)
+            value.fontWeight(.semibold).monospacedDigit().lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
         }
         .font(.callout)
     }

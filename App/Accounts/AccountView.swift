@@ -66,11 +66,11 @@ private struct AccountPage: View {
                 HStack(spacing: 12) {
                     HStack(spacing: 4) {
                         Text("Investments").foregroundStyle(.secondary)
-                        MoneyText(summary.investments, currency)
+                        MoneyText(summary.knownTotal == nil ? nil : summary.investments, currency)
                     }
                     HStack(spacing: 4) {
                         Text("Cash").foregroundStyle(.secondary)
-                        MoneyText(summary.cash, currency)
+                        MoneyText(summary.knownTotal == nil ? nil : summary.cash, currency)
                     }
                 }
                 .font(.callout)
