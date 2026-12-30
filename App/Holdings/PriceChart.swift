@@ -24,7 +24,9 @@ struct PriceChart: View {
 
     var body: some View {
         let points = state.workspace.pricePoints(holding.instrument, range).map { Point(day: $0.day, price: $0.price) }
-        if points.count > 1 {
+        if !ChartSupport.isAvailable {
+            ChartSupport.notice
+        } else if points.count > 1 {
             let trades = trades(points)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 16) {

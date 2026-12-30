@@ -1,6 +1,25 @@
 import Charts
 import FolioCore
+import Metal
 import SwiftUI
+
+/// Apple's charts are drawn by the graphics card. In a virtual Intel Mac they bring the whole app down, so there they are left out.
+enum ChartSupport {
+    static let isAvailable: Bool = {
+        #if arch(x86_64)
+        guard let card = MTLCreateSystemDefaultDevice() else { return false }
+        return card.supportsFamily(.mac2) && !card.name.localizedCaseInsensitiveContains("paravirtual")
+        #else
+        return true
+        #endif
+    }()
+
+    static var notice: some View {
+        ContentUnavailableView(
+            "No chart on this Mac", systemImage: "chart.line.uptrend.xyaxis",
+            description: Text("A virtual Intel Mac has no graphics card that can draw it. Everything else works."))
+    }
+}
 
 /// What the charts in the app have in common.
 enum ChartScale {

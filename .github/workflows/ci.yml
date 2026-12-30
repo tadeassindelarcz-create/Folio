@@ -21,8 +21,16 @@ jobs:
       xcode: /Applications/Xcode.app
       makes-download: true
 
-  # An older system on an Intel processor, with the newest Xcode that runs on it.
+  # An older system, with the newest Xcode that runs on it.
   older:
+    name: macOS 15
+    uses: ./.github/workflows/test.yml
+    with:
+      runner: macos-15
+      xcode: /Applications/Xcode_26.3.app
+
+  # The graphics card of this virtual Mac cannot draw charts, so it tests everything else.
+  intel:
     name: macOS 15, Intel
     uses: ./.github/workflows/test.yml
     with:

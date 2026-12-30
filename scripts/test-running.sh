@@ -71,6 +71,8 @@ explain() {
   echo "::endgroup::"
 }
 
+echo "Graphics: $(system_profiler SPDisplaysDataType 2> /dev/null | grep -E "Chipset Model|Metal" | xargs)"
+
 quit
 start empty "$statement"
 expect_import "Starting Folio with a statement"

@@ -30,7 +30,9 @@ struct ValueChart: View, Equatable {
     }
 
     var body: some View {
-        if points.count > 1 {
+        if !ChartSupport.isAvailable {
+            ChartSupport.notice
+        } else if points.count > 1 {
             VStack(alignment: .leading, spacing: 10) {
                 if measure == .investments { legend }
                 chart
