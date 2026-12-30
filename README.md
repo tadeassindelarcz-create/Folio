@@ -5,6 +5,11 @@ A free Mac app. Your data stays on your Mac.
 
 [**Download Folio**](https://github.com/tadeassindelarcz-create/Folio/releases/latest/download/Folio.dmg) for macOS 14 or newer (Apple silicon and Intel) · [How to install](#install)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
+  <img src="docs/overview-light.png" width="800" alt="The overview: net worth, its chart over the last year, and the accounts. The data is made up.">
+</picture>
+
 ## What it does
 
 - **Net worth at a glance.** Investments, bank accounts and savings in one total, in your main currency, with a chart of how it got there.
@@ -13,6 +18,11 @@ A free Mac app. Your data stays on your Mac.
 - **Entry by hand.** Search for an investment and type in what you bought. Funds that no price service covers can have prices you enter yourself.
 - **Honest gains.** Unrealised and realised gains, dividends, interest, fees, taxes, share splits and the exchange rate of each day all count.
 - **Nothing is final.** Every change can be undone, every import can be taken back, and there is a daily backup.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/holding-dark.png">
+  <img src="docs/holding-light.png" width="800" alt="One investment: its price chart with every purchase, the average price paid and the gain.">
+</picture>
 
 ## Install
 
