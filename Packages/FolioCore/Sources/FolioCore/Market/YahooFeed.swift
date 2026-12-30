@@ -124,9 +124,10 @@ enum YahooFeed {
         let previous = series.value(onOrBefore: day(marketTime).advanced(by: -1))
             ?? (meta.previousClose ?? meta.chartPreviousClose).map { $0 * factor }
 
+        let assetClass = assetClass(meta.instrumentType)
         return Chart(
-            symbol: meta.symbol, name: meta.longName ?? meta.shortName, exchange: meta.fullExchangeName ?? meta.exchangeName,
-            assetClass: assetClass(meta.instrumentType), unit: meta.currency ?? currency,
+            symbol: meta.symbol, name: (meta.longName ?? meta.shortName).map { name($0, of: assetClass) },
+            exchange: meta.fullExchangeName ?? meta.exchangeName, assetClass: assetClass, unit: meta.currency ?? currency,
             quote: Quote(
                 price: price, currency: currency, previousClose: previous, time: Date(timeIntervalSince1970: marketTime), session: .regular),
             history: PriceHistory(
@@ -144,6 +145,11 @@ enum YahooFeed {
         case "CRYPTOCURRENCY": .crypto
         default: nil
         }
+    }
+
+    /// Coins come as "Uniswap USD".
+    private static func name(_ name: String, of assetClass: AssetClass?) -> String {
+        assetClass == .crypto && name.hasSuffix(" USD") ? String(name.dropLast(4)) : name
     }
 
     // MARK: Search
@@ -165,8 +171,8 @@ enum YahooFeed {
             // Coins are followed in dollars and converted from there.
             if assetClass == .crypto, !symbol.hasSuffix("-USD") { return nil }
             return SearchResult(
-                quoteSymbol: symbol, name: match.longname ?? match.shortname ?? symbol, exchange: match.exchDisp ?? match.exchange ?? "",
-                assetClass: assetClass)
+                quoteSymbol: symbol, name: name(match.longname ?? match.shortname ?? symbol, of: assetClass),
+                exchange: match.exchDisp ?? match.exchange ?? "", assetClass: assetClass)
         }
     }
 }

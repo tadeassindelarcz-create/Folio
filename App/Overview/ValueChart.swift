@@ -26,7 +26,7 @@ struct ValueChart: View, Equatable {
             old.points.dropLast() == new.points.dropLast(), let before = old.points.last, let after = new.points.last
         else { return false }
         return before.day == after.day && before.invested == after.invested
-            && ChartScale.looksTheSame(old.value(before), new.value(after), among: old.points.map(old.value))
+            && ChartScale.looksTheSame(old.value(before), new.value(after), after: old.points.dropLast().map(old.value))
     }
 
     var body: some View {

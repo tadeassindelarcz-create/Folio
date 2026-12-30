@@ -71,11 +71,12 @@ func yahooMessage(
     }
 
     private func chart(
-        currency: String = "USD", times: [Int], closes: [String], price: Double, at time: Int, splits: String = "", offset: Int = 0
+        type: String = "EQUITY", name: String = "Example Inc.", currency: String = "USD", times: [Int], closes: [String], price: Double,
+        at time: Int, splits: String = "", offset: Int = 0
     ) -> Data {
         Data("""
             {"chart":{"result":[{"meta":{"currency":"\(currency)","symbol":"X","exchangeName":"NMS","fullExchangeName":"NasdaqGS",
-            "instrumentType":"EQUITY","regularMarketTime":\(time),"gmtoffset":\(offset),"regularMarketPrice":\(price),"longName":"Example Inc.",
+            "instrumentType":"\(type)","regularMarketTime":\(time),"gmtoffset":\(offset),"regularMarketPrice":\(price),"longName":"\(name)",
             "chartPreviousClose":50},"timestamp":\(times),"events":{\(splits)},
             "indicators":{"quote":[{"close":[\(closes.joined(separator: ","))]}]}}],"error":null}}
             """.utf8)
@@ -115,6 +116,14 @@ func yahooMessage(
         #expect(chart.history.closes.days.map(\.civil.day) == [6])
     }
 
+    @Test func theNameOfACoinIsWithoutTheCurrency() throws {
+        func name(_ type: String, _ name: String) throws -> String? {
+            try YahooFeed.chart(from: chart(type: type, name: name, times: [stamp(2)], closes: ["10"], price: 11, at: stamp(2))).name
+        }
+        #expect(try name("CRYPTOCURRENCY", "Highstreet USD") == "Highstreet")
+        #expect(try name("ETF", "iShares MSCI World USD") == "iShares MSCI World USD")
+    }
+
     @Test func reportsUnknownSymbols() {
         let data = Data(#"{"chart":{"result":null,"error":{"code":"Not Found","description":"No data found"}}}"#.utf8)
         #expect(throws: MarketError.unknownSymbol) { try YahooFeed.chart(from: data) }
@@ -129,6 +138,7 @@ func yahooMessage(
         #expect(results.map(\.symbol) == ["VWCE", "UNI"])
         #expect(results.map(\.assetClass) == [.etf, .crypto])
         #expect(results[0].exchange == "XETRA")
+        #expect(results[1].name == "Uniswap")
 
         let fund = Instrument(results[0])
         #expect(fund.name == "Vanguard FTSE All-World UCITS ETF")

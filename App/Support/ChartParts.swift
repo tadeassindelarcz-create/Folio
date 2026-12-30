@@ -16,11 +16,13 @@ enum ChartScale {
         return bottom...(high + air)
     }
 
-    /// True when a line would move by less than a pixel or so. Most new prices do no more than that.
-    static func looksTheSame(_ old: Double, _ new: Double, among values: [Double]) -> Bool {
+    /// True when a line through these values looks the same with either number at its end. Most new prices move it by less than a pixel.
+    /// The numbers are rounded instead of compared with each other, so that many small steps in one direction are noticed too.
+    static func looksTheSame(_ old: Double, _ new: Double, after values: [Double]) -> Bool {
         guard old != new else { return true }
-        guard let low = values.min(), let high = values.max() else { return false }
-        return abs(old - new) < (high - low) / 300
+        guard let low = values.min(), let high = values.max(), high > low else { return false }
+        let pixel = (high - low) / 300
+        return (old / pixel).rounded() == (new / pixel).rounded()
     }
 
     static func amountAxis(isHidden: Bool, span: Double) -> some AxisContent {

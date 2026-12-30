@@ -84,7 +84,7 @@ struct PriceChart: View {
                 old.averagePrice == new.averagePrice, old.points.count == new.points.count, old.points.dropLast() == new.points.dropLast(),
                 let before = old.points.last, let after = new.points.last
             else { return false }
-            return before.day == after.day && ChartScale.looksTheSame(before.price, after.price, among: old.points.map(\.price))
+            return before.day == after.day && ChartScale.looksTheSame(before.price, after.price, after: old.points.dropLast().map(\.price))
         }
 
         var body: some View {

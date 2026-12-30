@@ -55,7 +55,7 @@ These services are free and make no promises, so check a price with your broker 
 
 ## Privacy
 
-Folio has no account, no server and no tracking. What you enter and import is stored in one file on your Mac: `~/Library/Application Support/Folio/Library.json`. To get prices, Folio sends the price services the codes of what you hold, such as `AAPL`. Amounts, names and statements never leave your Mac.
+Folio has no account, no server and no tracking. What you enter and import is stored in one file on your Mac: `~/Library/Application Support/Folio/Library.json`. To get prices, Folio sends the price services the codes and names of what you hold or search for, such as `AAPL`. How much you have, who you are and your statements never leave your Mac.
 
 ## Build it yourself
 
